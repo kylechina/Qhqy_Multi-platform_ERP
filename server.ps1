@@ -3538,9 +3538,45 @@ function Get-MercadoCategoryTree {
     [pscustomobject]@{ ok = $true; siteId = $site; source = "api"; updatedAt = $record.updatedAt; categories = $rows.ToArray() }
 }
 
+function Get-ListingTemplateCategories {
+    param([string]$SiteId = "MLM", [int]$MaxCategories = 300)
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    $rows = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    $add = {
+        param([string]$Id, [string]$Name, [string]$Path)
+        if (-not $Id) { return }
+        $key = $Id.ToUpperInvariant()
+        if ($seen.ContainsKey($key)) { return }
+        $seen[$key] = $true
+        $pathText = if ($Path) { $Path } else { $Name }
+        $rows.Add([pscustomobject]@{
+            categoryId = $key
+            categoryName = $Name
+            path = $pathText
+            label = "$key | $pathText"
+        }) | Out-Null
+    }
+    & $add "MLM189886" "Patinetas" "Juegos y Juguetes > Patines y Patinetas > Patinetas"
+    & $add "MLM69640" "Patinetas Completas" "Deportes y Fitness > Skateboard > Patinetas Completas"
+    & $add "MLM194450" "Patinetas para Dedos" "Juegos y Juguetes > Patines y Patinetas > Patinetas para Dedos"
+    $cachePath = Get-ListingCategoryCachePath -SiteId $site
+    if (Test-Path -LiteralPath $cachePath) {
+        try {
+            $cached = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($cat in @($cached.categories)) {
+                if ($rows.Count -ge $MaxCategories) { break }
+                & $add ([string]$cat.categoryId) ([string]$cat.categoryName) ([string]$cat.path)
+            }
+        }
+        catch {}
+    }
+    [pscustomobject]@{ ok = $true; siteId = $site; source = "template_fast"; updatedAt = (Get-Date).ToString("o"); categories = $rows.ToArray() }
+}
+
 function New-ListingTemplateWorkbookBytes {
     param([string]$Store = "dgyz", [string]$SiteId = "MLM", [int]$MaxCategories = 5000)
-    $categoryData = Get-MercadoCategoryTree -Store $Store -SiteId $SiteId -MaxCategories $MaxCategories
+    $categoryData = Get-ListingTemplateCategories -SiteId $SiteId -MaxCategories ([Math]::Min($MaxCategories, 300))
     $headers = @("SKU", "标题", "类目ID", "价格", "币种", "数量", "成色", "上架类型", "品牌", "型号", "图片URL", "描述", "长cm", "宽cm", "高cm", "重量kg", "属性:COLOR", "属性:MATERIAL")
     $mainRows = @(
         $headers,

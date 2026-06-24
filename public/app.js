@@ -4641,11 +4641,20 @@ if (el.listingFileInput) {
   });
 }
 if (el.listingTemplateBtn) {
-  el.listingTemplateBtn.addEventListener("click", () => {
-    downloadListingTemplate().catch((error) => {
+  el.listingTemplateBtn.addEventListener("click", async () => {
+    const oldText = el.listingTemplateBtn.textContent;
+    el.listingTemplateBtn.disabled = true;
+    el.listingTemplateBtn.textContent = "正在生成模板...";
+    listingLog("正在生成美客多上架模板，请稍等");
+    try {
+      await downloadListingTemplate();
+    } catch (error) {
       alert(`模板生成失败：${error.message}`);
       listingLog(`模板生成失败：${error.message}`);
-    });
+    } finally {
+      el.listingTemplateBtn.disabled = false;
+      el.listingTemplateBtn.textContent = oldText;
+    }
   });
 }
 if (el.listingAddBtn) {
