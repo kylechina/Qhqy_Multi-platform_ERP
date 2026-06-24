@@ -1,0 +1,886 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ML 创建货件</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script defer src="/app.js?v=20260624-listing-date"></script>
+  </head>
+  <body>
+    <aside class="platform-sidebar" aria-label="平台">
+      <div class="platform-logo">ML</div>
+      <button class="platform-tab active expanded" type="button" data-platform-toggle="mercado" aria-expanded="true">
+        <span>美客多</span>
+        <b>⌄</b>
+      </button>
+      <div class="platform-submenu" data-platform-menu="mercado">
+        <button class="platform-subtab active" type="button" data-module="shipmentTool">创建货件</button>
+        <button class="platform-subtab" type="button" data-module="listingTool">上架</button>
+        <button class="platform-subtab" type="button" data-module="mercadoProductDetails">商品明细</button>
+      </div>
+      <button class="platform-tab expanded" type="button" data-platform-toggle="walmart" aria-expanded="true">
+        <span>沃尔玛</span>
+        <b>⌄</b>
+      </button>
+      <div class="platform-submenu" data-platform-menu="walmart">
+        <button class="platform-subtab" type="button" data-module="walmartShipmentCreate">创建货件</button>
+        <button class="platform-subtab" type="button" data-module="walmartProductDetails">商品明细</button>
+        <button class="platform-subtab" type="button" data-module="walmartLabelSplit">箱唛拆分</button>
+      </div>
+      <div class="platform-bottom">
+        <button class="platform-subtab platform-settings-tab" type="button" data-module="settingsTool">设置</button>
+      </div>
+    </aside>
+    <header class="topbar">
+      <div class="topbar-row">
+        <nav class="tabs" aria-label="页面">
+          <button id="shipmentTabBtn" class="tab active" type="button" data-tab="shipment">货件预生成</button>
+          <button id="generatedTabBtn" class="tab" type="button" data-tab="generated">创建货件</button>
+          <button id="manageTabBtn" class="tab" type="button" data-tab="manage">货件管理</button>
+          <button id="journeyTabBtn" class="tab utility-tab" type="button" data-tab="journey">项目历程</button>
+          <button id="helpTabBtn" class="tab" type="button" data-tab="help">使用说明</button>
+        </nav>
+        <div class="brand-block">
+          <h1>ML 创建货件</h1>
+          <p id="healthText">正在检查授权...</p>
+        </div>
+      </div>
+      <div class="actions shipment-actions">
+        <button id="importBtn" class="primary-action" type="button">批量导入商品</button>
+        <input id="fileInput" class="hidden-file" type="file" accept=".xlsx,.xls" />
+        <button id="addRowBtn" class="primary-action secondary" type="button">添加商品</button>
+        <button id="deleteSelectedRowsBtn" type="button" disabled>删除所选</button>
+        <button id="createBtn" type="button" disabled>预生成货件</button>
+        <button id="downloadLabelsBtn" type="button" disabled>下载SKU标签</button>
+        <button id="clearProgressBtn" type="button">清空进度</button>
+        <span id="platformCacheStatus" class="platform-cache-status">缓存：读取中...</span>
+        <button id="platformSyncBtn" class="primary-action platform-sync-action" type="button">同步平台数据</button>
+        <button id="exportBtn" class="visually-hidden-action" type="button" disabled>导出新表格</button>
+      </div>
+    </header>
+    <div id="busyOverlay" class="busy-overlay hidden" role="status" aria-live="polite" aria-hidden="true">
+      <div class="busy-card">
+        <span class="busy-spinner" aria-hidden="true"></span>
+        <div>
+          <strong>处理中...</strong>
+          <p id="busyText">请稍等，正在执行操作</p>
+        </div>
+      </div>
+    </div>
+    <main>
+      <section id="shipmentPage" class="tab-page active">
+        <section class="status-band">
+          <div class="file-status">
+            <span>当前商品表</span>
+            <strong id="fileName">未导入</strong>
+          </div>
+          <div class="summary-grid">
+            <div><span>有效行</span><strong id="rowCount">0</strong></div>
+            <div><span>SKU</span><strong id="skuCount">0</strong></div>
+            <div><span>货件</span><strong id="shipmentCount">0</strong></div>
+            <div><span>已匹配</span><strong id="matchedCount">0</strong></div>
+          </div>
+          <div class="shipment-status">
+            <span>货件分组</span>
+            <strong id="shipmentBrief">0 个货件 / 0 件货</strong>
+            <div id="shipmentList" class="shipment-list"></div>
+          </div>
+        </section>
+
+        <section class="work-area">
+          <section class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th><input id="selectAllRows" type="checkbox" /></th>
+                  <th>客户</th>
+                  <th>站点</th>
+                  <th>SKU / 产品名称</th>
+                  <th>数量</th>
+                  <th>箱规</th>
+                  <th>箱数</th>
+                  <th>代码</th>
+                  <th>特殊产品备注</th>
+                  <th>ML code</th>
+                  <th>库存数</th>
+                  <th>Listing ID</th>
+                  <th>商品属性</th>
+                  <th>货件名称</th>
+                </tr>
+              </thead>
+              <tbody id="tbody">
+                <tr><td colspan="14" class="empty">上传表格后开始处理</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </section>
+
+        <section class="log-band">
+          <h2>操作记录</h2>
+          <pre id="log"></pre>
+        </section>
+      </section>
+
+      <section id="generatedPage" class="tab-page">
+        <section class="generated-toolbar">
+          <div>
+            <h2>已生成货件</h2>
+            <p>创建成功后的货件会进入这里，继续下载 SKU 标签和箱标。</p>
+          </div>
+          <div class="generated-toolbar-actions">
+            <button id="batchCompleteGeneratedBtn" type="button">批量完成创建</button>
+            <button id="batchExportMaterialsBtn" type="button">批量导出发货材料</button>
+            <button id="clearGeneratedBtn" type="button">清空生成记录</button>
+          </div>
+        </section>
+        <section id="generatedShipments" class="generated-shipments">
+          <div class="empty generated-empty">暂无已生成货件</div>
+        </section>
+      </section>
+
+      <section id="managePage" class="tab-page">
+        <section class="manage-toolbar">
+          <div>
+            <h2>货件管理</h2>
+            <p id="manageSummary">通过已绑定的后台 Cookie 同步 Mercado Global Selling 货件列表。</p>
+          </div>
+          <div class="manage-controls">
+            <select id="manageStore"></select>
+            <input id="manageQuery" type="search" placeholder="货件 ID / 名称" />
+            <select id="manageStatus">
+              <option value="">全部状态</option>
+              <option value="working">准备中</option>
+              <option value="confirmed">待接收</option>
+              <option value="received">已接收</option>
+              <option value="closed_ok">已完成</option>
+              <option value="cancelled">已取消</option>
+            </select>
+            <button id="manageRefreshBtn" type="button">同步货件</button>
+          </div>
+        </section>
+        <section class="manage-table-wrap">
+          <table class="manage-table">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>货件</th>
+                <th>状态</th>
+                <th>数量</th>
+                <th>箱数</th>
+                <th>预约 / 到期</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="managedTbody"></tbody>
+          </table>
+        </section>
+      </section>
+
+      <section id="authPage" class="tab-page">
+        <section class="settings-shell">
+          <aside class="settings-menu" aria-label="设置菜单">
+            <h2>设置</h2>
+            <button class="active" type="button">店铺授权</button>
+          </aside>
+          <section class="settings-content">
+            <header class="settings-header">
+              <div>
+                <span>店铺授权</span>
+                <h2>统一维护平台店铺连接</h2>
+                <p>美客多 OAuth、后台 Cookie、沃尔玛 API 凭证都集中在这里，业务页面只负责发货和商品操作。</p>
+              </div>
+              <div class="auth-platform-tabs" id="authPlatformTabs">
+                <button class="active" type="button" data-auth-platform="mercado">MercadoLibre</button>
+                <button type="button" data-auth-platform="walmart">Walmart</button>
+              </div>
+            </header>
+            <section class="auth-grid" id="authGrid"></section>
+          </section>
+        </section>
+      </section>
+
+      <section id="journeyPage" class="tab-page">
+        <section class="journey-deck scroll-story" aria-label="项目历程复盘">
+          <header class="deck-header">
+            <div>
+              <span class="deck-eyebrow">PROJECT STORY</span>
+              <h2>ML 创建货件项目历程</h2>
+              <p>从一张发货表开始，到官方 API、后台 Cookie、浏览器插件、货件管理和局域网发货材料的完整建设复盘。</p>
+            </div>
+            <div class="deck-controls">
+              <button type="button" id="journeyPrevBtn">上一页</button>
+              <strong id="journeyCounter">1 / 14</strong>
+              <button type="button" id="journeyNextBtn">下一页</button>
+            </div>
+          </header>
+
+          <section class="journey-metrics" aria-label="项目量化概览">
+            <article>
+              <span>对话反馈</span>
+              <strong>约 99 轮</strong>
+              <p>按本线程可见用户消息粗略统计，包含需求、报错截图、方案讨论和验收反馈。</p>
+            </article>
+            <article>
+              <span>新增功能</span>
+              <strong>约 28 项</strong>
+              <p>上传表格、同步 SKU、创建货件、货件管理、标签下载、发货材料 ZIP 等。</p>
+            </article>
+            <article>
+              <span>Bug / 异常</span>
+              <strong>约 31 次</strong>
+              <p>包括 403、400、Cookie 失效、乱码、外箱标下载、SKU 误匹配、刷新丢失等。</p>
+            </article>
+            <article>
+              <span>方案转向</span>
+              <strong>7 次</strong>
+              <p>官方 API、M4/M6 判断、后台 Web API、Cookie、插件、流程拆分、局域网 ZIP。</p>
+            </article>
+            <article>
+              <span>核心模块</span>
+              <strong>8 个</strong>
+              <p>授权配置、Cookie 绑定、商品同步、货件预生成、创建货件、货件管理、标签、材料导出。</p>
+            </article>
+            <article>
+              <span>最终输出</span>
+              <strong>4 类</strong>
+              <p>自制 SKU 标签 PDF、外箱标 PDF、贴标明细 Excel、局域网发货材料 ZIP。</p>
+            </article>
+          </section>
+
+          <section class="journey-summary">
+            <h3>一句话总结</h3>
+            <p>这个项目不是一次性写完的工具，而是在真实业务阻力里一点点长出来的系统：先尝试官方 API，遇到账号业务流不适配后转向后台 Web API；先尝试脚本绑定登录态，遇到浏览器限制后做插件；先能创建货件，再拆成预生成、完成创建、管理货件、导出材料，最终补成适合局域网多人使用的发货协作工具。</p>
+          </section>
+
+          <div class="slides" id="journeySlides">
+            <article class="story-slide active">
+              <div class="slide-kicker">01 · 项目起点</div>
+              <div class="slide-two-col">
+                <div>
+                  <h3>目标不是“做个页面”，而是把发货动作变成可复制流程</h3>
+                  <p class="slide-lead">用户的原始需求是：根据发货表创建 Mercado 货件，下载产品标签、外箱标，填写货代信息，并生成新的发货材料。</p>
+                  <div class="insight-grid">
+                    <div><span>输入</span><strong>发货 Excel</strong><p>客户、站点、SKU、数量、箱规、箱数、备注。</p></div>
+                    <div><span>处理</span><strong>同步后台</strong><p>匹配 ML code、库存、Listing、大小件属性。</p></div>
+                    <div><span>输出</span><strong>货件 + 标签 + 材料</strong><p>能给仓库、运营和发货同事直接使用。</p></div>
+                  </div>
+                </div>
+                <div class="visual-card">
+                  <div class="mini-sheet">
+                    <b>发货测试表.xlsx</b>
+                    <span>SKU / 数量 / 箱数 / 货件名</span>
+                    <span>F-YMQ000101-BK-2PCS · 60 · 3 · test</span>
+                    <span>F-ZZZ0002-US-RTB · 10 · 5 · test1</span>
+                  </div>
+                  <div class="arrow-flow">→</div>
+                  <div class="mini-result">自动创建货件<br />生成标签<br />导出发货材料</div>
+                </div>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">02 · 第一卡点</div>
+              <h3>Excel 不是干净输入：列名、编码、刷新丢失都要处理</h3>
+              <div class="problem-board">
+                <section><b>遇到的问题</b><p>表格里出现过乱码列名，例如客户、站点、数量等字段读取后变成不可识别字符。页面刷新后，导入进度也容易丢。</p></section>
+                <section><b>处理方式</b><p>建立字段别名表，兼容乱码列；导入后把行数据、匹配结果、勾选状态、已生成货件写入 localStorage。</p></section>
+                <section><b>结果</b><p>用户误刷新后可以恢复进度；导入表格和手动添加的行都可以继续编辑和同步。</p></section>
+              </div>
+              <div class="note-strip">这个阶段确定了工具的底层原则：不要要求表格完美，而是让系统适应真实业务表。</div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">03 · 官方 API 授权</div>
+              <h3>先走正规路线：复用 ML_get_reports 的 DGYZ / MS 授权</h3>
+              <div class="flow-diagram">
+                <span>ML_get_reports</span><i></i><span>OAuth Token</span><i></i><span>DGYZ / MS</span><i></i><span>本工具同步接口</span>
+              </div>
+              <div class="three-notes">
+                <p><b>新增授权页：</b>展示每个店铺是否授权、生成授权链接、保存店铺名。</p>
+                <p><b>账号匹配规则：</b>商品表“站点”列匹配店铺名，DGYZ 行只调用 DGYZ，MS 行只调用 MS。</p>
+                <p><b>后续影响：</b>所有创建、同步、发货材料都必须带着 store 走，避免跨店铺误操作。</p>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">04 · ML code 匹配卡点</div>
+              <h3>最大早期风险：相似 SKU 被误匹配</h3>
+              <div class="compare-panel">
+                <div class="bad">
+                  <strong>错误现象</strong>
+                  <p>搜索 F-ZZZ0002-US-RTB 时，后台还返回 F-ZZZ0002-US-RTB-2PCS，导致 ML code 被错配。</p>
+                </div>
+                <div class="good">
+                  <strong>修正逻辑</strong>
+                  <p>改成精确检查 seller_sku / seller_custom_field / SKU 属性。库存管理可看到多个结果，但只有 SKU 完全一致才进入下拉。</p>
+                </div>
+              </div>
+              <div class="code-match-demo">
+                <span class="reject">F-ZZZ0002-US-RTB-2PCS ✕</span>
+                <span class="accept">F-ZZZ0002-US-RTB → TVKG10995 ✓</span>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">05 · 商品数据视图</div>
+              <h3>页面从“展示表格”变成“创建前校验台”</h3>
+              <div class="module-grid">
+                <div><b>ML code</b><p>只显示 ML code，下拉选择多个候选。</p></div>
+                <div><b>库存数</b><p>选中 ML code 后显示总库存、可售、不可售。</p></div>
+                <div><b>Listing ID</b><p>展示 Listing、30 天销量、状态，复制按钮贴在 ID 旁边。</p></div>
+                <div><b>商品属性</b><p>小 / 中 / 大 / 超大件、尺寸、重量、状态用颜色区分。</p></div>
+              </div>
+              <p class="slide-foot">这个阶段的目标是：在创建货件之前，所有关键风险都能在一屏内看出来。</p>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">06 · 官方入仓 API 尝试</div>
+              <h3>我们认真研究过官方 inbound API，但它不是当前业务的可用路径</h3>
+              <div class="error-stack">
+                <div><b>403 Forbidden</b><span>PA_UNAUTHORIZED_RESULT_FROM_POLICIES</span></div>
+                <div><b>seller_not_m6</b><span>Seller is not authorized for M4 / M6 flow</span></div>
+                <div><b>400 Bad Request</b><span>接口字段和后台实际流程不一致</span></div>
+              </div>
+              <div class="decision-box">
+                <strong>关键判断</strong>
+                <p>“shipment” 是 Full 仓发给买家的发货；我们要做的是从中国发货进 Full 仓。官方文档中的某些 M4 / M6 流和当前账号业务系统不是同一套，所以不能继续死磕。</p>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">07 · 转向后台 Web API</div>
+              <h3>通过 HAR 和真实后台操作，反推可行流程</h3>
+              <div class="flow-diagram wide">
+                <span>用户后台操作</span><i></i><span>HAR 抓包</span><i></i><span>识别接口</span><i></i><span>复刻流程</span><i></i><span>本地工具调用</span>
+              </div>
+              <div class="problem-board">
+                <section><b>案例</b><p>用户创建货件 69077124，10 个产品，ML code PZOM54273，3 箱。我们用这个样本识别后台创建、货代、标签、箱标相关接口。</p></section>
+                <section><b>方案变化</b><p>不再只依赖官方开放 API，而是用已登录后台 Cookie 调用 Global Selling 的内部 Web 接口。</p></section>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">08 · Cookie 绑定方案</div>
+              <h3>从书签脚本到 Chrome 插件：解决“怎么拿到登录态”</h3>
+              <div class="timeline compact">
+                <article><span>A</span><div><h3>书签脚本</h3><p>尝试让用户复制 javascript 链接到已登录浏览器，但容易被浏览器安全策略、地址栏行为和用户操作打断。</p></div></article>
+                <article><span>B</span><div><h3>本地绑定接口</h3><p>让脚本把能读取到的后台状态回传到本地 8790，但 Cookie 可读性受 HttpOnly 限制。</p></div></article>
+                <article><span>C</span><div><h3>Chrome 扩展</h3><p>最终做 ML Cookie Binder，在已登录 Mercado 的 Chrome 里读取并绑定 Cookie，用户只需选择店铺并点击绑定。</p></div></article>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">09 · 创建流程拆分</div>
+              <h3>把“创建货件”拆成预生成和完成创建，降低失败成本</h3>
+              <div class="lane-flow">
+                <div><b>货件预生成</b><span>导入商品</span><span>同步 ML code</span><span>填写货件名</span><span>创建初始货件</span></div>
+                <div><b>创建货件</b><span>确认数量箱数</span><span>选择日期</span><span>填写货代</span><span>下载并确认后台标签</span><span>生成外箱标</span></div>
+              </div>
+              <p class="slide-foot">拆分后，即使后半段失败，前面的导入、匹配、分组结果仍然保留，用户可以修正后继续。</p>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">10 · 标签系统</div>
+              <h3>后台标签和真实贴标标签不是一回事</h3>
+              <div class="label-visuals">
+                <div class="mock-label small-label"><span>后台产品标签</span><b>多标签一页</b><p>必须下载并 Confirm，否则货件停在 In preparation。</p></div>
+                <div class="mock-label big-label"><span>自制 SKU 标签</span><b>CFBO06628</b><p>Lámpara De Pie...<br />SKU: F-ZZZ000501-US-BBR</p></div>
+              </div>
+              <div class="decision-box">
+                <strong>最终策略</strong>
+                <p>创建流程中自动调用后台标签下载并确认，用来推进 Mercado 任务；实际仓库贴标使用本工具生成的 6cm x 4cm SKU 标签，条码内容为 ML code。</p>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">11 · 货件管理</div>
+              <h3>从“只创建”扩展到“可管理后台货件”</h3>
+              <div class="module-grid">
+                <div><b>同步货件</b><p>通过 Cookie 拉取后台未完结货件，过滤 closed、已完成、已取消、过期状态。</p></div>
+                <div><b>同步货件明细</b><p>展开后读取 SKU、ML code、发货数量、大小件、产品名，并更新总箱数。</p></div>
+                <div><b>下载外箱标</b><p>实时请求后台 ZPL，转成 PDF；如果明细读取失败，使用已有箱数继续尝试。</p></div>
+                <div><b>取消货件</b><p>在列表右侧提供取消按钮，直接提交 Mercado 后台动作。</p></div>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">12 · 发货材料</div>
+              <h3>最终输出不是一个文件，而是一整套可交付材料</h3>
+              <div class="folder-visual">
+                <b>美客多DGYZ+68658577+8箱+20260605</b>
+                <span>SKU 标签 PDF × N</span>
+                <span>外箱标 PDF × 1</span>
+                <span>贴标明细 Excel × 1</span>
+                <span>同名 ZIP × 1（局域网下载）</span>
+              </div>
+              <div class="three-notes">
+                <p><b>贴标明细：</b>中文产品名、箱数、数量、ML code、内盒标签图、外箱流水号。</p>
+                <p><b>价格：</b>优先抓 Listing 官方 API 价格，缺一边用 18.6 汇率换算。</p>
+                <p><b>仓库：</b>从后台读取仓库名和地址，例如 Danhos Cuautitlán 与完整地址。</p>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">13 · 局域网部署</div>
+              <h3>多人访问时，下载路径必须重新设计</h3>
+              <div class="compare-panel">
+                <div class="bad">
+                  <strong>问题</strong>
+                  <p>服务器生成的文件夹在主机本地，其他电脑点“打开目录”并不能打开主机资源管理器路径。</p>
+                </div>
+                <div class="good">
+                  <strong>方案</strong>
+                  <p>保留服务器本机“打开目录”，同时把发货材料压成 ZIP，让局域网访问者下载到自己的电脑。</p>
+                </div>
+              </div>
+              <div class="flow-diagram">
+                <span>服务器生成</span><i></i><span>材料文件夹</span><i></i><span>自动压缩 ZIP</span><i></i><span>访问者下载</span>
+              </div>
+            </article>
+
+            <article class="story-slide">
+              <div class="slide-kicker">14 · 最终架构与经验</div>
+              <h3>这个项目的核心经验：API 能用就用 API，业务流程不开放就走后台会话</h3>
+              <div class="architecture">
+                <div>Excel / 手动行</div>
+                <div>官方 API<br /><small>SKU、库存、Listing、价格</small></div>
+                <div>后台 Cookie<br /><small>创建、箱标、货件管理</small></div>
+                <div>本地生成器<br /><small>SKU 标签、Excel、ZIP</small></div>
+                <div>局域网用户<br /><small>下载 ZIP / PDF</small></div>
+              </div>
+              <div class="decision-box">
+                <strong>沉淀下来的原则</strong>
+                <p>精确匹配比模糊匹配重要；流程拆分比一步到位可靠；后台必须做确认动作，前台材料必须适合仓库使用；局域网场景优先给用户下载 ZIP，而不是让用户理解服务器目录。</p>
+              </div>
+            </article>
+          </div>
+          <div class="deck-dots" id="journeyDots"></div>
+        </section>
+      </section>
+
+      <section id="helpPage" class="tab-page">
+        <section class="help-panel doc-panel">
+          <header>
+            <div>
+              <h2>使用说明 SOP</h2>
+              <p>按下面顺序执行。新同事只要照着做，就能完成货件预生成、货件创建、标签下载和发货材料导出。</p>
+            </div>
+          </header>
+          <div class="sop-layout">
+            <article class="sop-card">
+              <h3>一、使用前检查</h3>
+              <ol>
+                <li>确认本地服务已打开：访问 <strong>http://127.0.0.1:8790/</strong>，页面右上角显示 DGYZ、MS 已授权。</li>
+                <li>确认“授权配置”里的店铺名能匹配发货表站点列，例如 <strong>美客多-DGYZ</strong>、<strong>美客多-MS</strong>。</li>
+                <li>如果要创建货件或下载后台外箱标，必须先在已登录 Mercado 后台的 Chrome 里用 Cookie Binder 绑定对应店铺 Cookie。</li>
+                <li>局域网同事访问时，下载文件会保存到访问者自己的浏览器下载目录；发货材料会额外生成 ZIP，适合跨电脑下载。</li>
+              </ol>
+            </article>
+            <article class="sop-card">
+              <h3>二、货件预生成</h3>
+              <ol>
+                <li>进入 <strong>货件预生成</strong> 页面，点击 <strong>批量导入商品</strong>，选择发货 Excel。</li>
+                <li>检查表格列：客户、站点、SKU / 产品名称、数量、箱规、箱数、代码、特殊产品备注、货件名称。</li>
+                <li>需要临时补商品时，点击 <strong>添加商品</strong>，手动填写 SKU、产品名、数量、箱规、箱数和站点。</li>
+                <li>点击 <strong>同步美客多</strong>。系统会按每行站点匹配对应账号，并精确同步 SKU 的 ML code、库存数、Listing、30 天销量、状态和大小件属性。</li>
+                <li>如果 ML code 显示无匹配，先确认 SKU 是否和后台库存管理中的 SKU 完全一致，不要用相似 SKU 替代。</li>
+                <li>填写货件名称。货件名称相同的行会合并成同一个货件。</li>
+                <li>勾选需要创建的行，点击 <strong>预生成货件</strong>。成功后货件会进入 <strong>创建货件</strong> 页面。</li>
+              </ol>
+            </article>
+            <article class="sop-card">
+              <h3>三、创建货件</h3>
+              <ol>
+                <li>进入 <strong>创建货件</strong> 页面，确认账号、数量、箱数、到港日期和送仓日期。</li>
+                <li>点击 <strong>完成全部货件创建</strong>。系统会走 Mercado 后台流程：填写货代信息、下载后台产品标签、确认标签步骤、生成外箱标。</li>
+                <li>后台产品标签只是为了让 Mercado 流程通过；实际贴产品请用本工具生成的 SKU 标签。</li>
+                <li>多个货件可以点击顶部 <strong>批量完成创建</strong>，系统会逐个执行。</li>
+                <li>完成后可点击 <strong>下载SKU标签</strong> 和 <strong>下载箱标PDF</strong> 单独下载文件。</li>
+              </ol>
+            </article>
+            <article class="sop-card">
+              <h3>四、导出发货材料</h3>
+              <ol>
+                <li>在 <strong>创建货件</strong> 页面点击单个货件的 <strong>导出发货材料</strong>，或点击顶部 <strong>批量导出发货材料</strong>。</li>
+                <li>系统会生成一个发货材料文件夹，命名格式为：账号 + 货件号 + 箱数 + 日期。</li>
+                <li>文件夹内包含：该货件所有 SKU 标签 PDF、外箱标 PDF、贴标明细 Excel。</li>
+                <li>同时系统会生成同名 ZIP 并自动下载。局域网访问者拿到的是自己电脑上的 ZIP。</li>
+                <li>贴标明细 Excel 中预计上架时间按导出当天往后推两个月填写。</li>
+                <li><strong>打开目录</strong> 按钮只适合服务器本机使用；局域网其他电脑建议直接使用 ZIP。</li>
+              </ol>
+            </article>
+            <article class="sop-card">
+              <h3>五、货件管理</h3>
+              <ol>
+                <li>进入 <strong>货件管理</strong> 页面，选择店铺，点击 <strong>同步货件</strong>。</li>
+                <li>列表只保留未完结货件，已完成、已取消、已过期和 closed 状态不会重点展示。</li>
+                <li>点击 <strong>同步货件明细</strong>，系统会读取货件内 SKU、ML code、发货数量、大小件、产品名，并更新总箱数。</li>
+                <li>点击 <strong>SKU标签</strong> 可按明细生成自制 SKU 标签。</li>
+                <li>点击 <strong>外箱标</strong> 会实时从后台下载 ZPL，转换为 PDF，并更新箱数。</li>
+                <li>点击 <strong>后台链接</strong> 可复制该货件后台地址；点击 <strong>取消</strong> 会向 Mercado 后台提交取消动作。</li>
+              </ol>
+            </article>
+            <article class="sop-card">
+              <h3>六、授权与 Cookie 维护</h3>
+              <ol>
+                <li>官方 API 授权用于读取账号、SKU、Listing、库存、价格等平台数据。</li>
+                <li>后台 Cookie 用于执行 Mercado Global Selling 后台流程，例如创建货件、下载外箱标、同步后台货件。</li>
+                <li>如果提示 Cookie 失效或打开的是登录页，到已登录 Mercado 的 Chrome 中重新点击 ML Cookie Binder 绑定。</li>
+                <li>新增店铺时，在 <strong>授权配置</strong> 页面先新增店铺，再生成授权链接，完成 OAuth 后绑定后台 Cookie。</li>
+              </ol>
+            </article>
+            <article class="sop-card">
+              <h3>七、常见问题处理</h3>
+              <ol>
+                <li><strong>同步失败 Failed to fetch：</strong>刷新页面后重试，确认 8790 服务正常，必要时重启服务。</li>
+                <li><strong>SKU 无匹配：</strong>检查 SKU 是否精确一致，尤其注意 -2PCS、大小写、空格和后缀。</li>
+                <li><strong>外箱标下载失败：</strong>先点同步货件明细确认箱数；若仍失败，检查后台 Cookie 是否有效。</li>
+                <li><strong>发货材料没有弹保存位置：</strong>这是浏览器设置控制的。Chrome/Edge 可开启“下载前询问每个文件保存位置”。</li>
+                <li><strong>刷新页面数据还在：</strong>这是正常的，本工具会保存当前进度；要清空请点“清空进度”或“清空生成记录”。</li>
+              </ol>
+            </article>
+          </div>
+        </section>
+      </section>
+
+      <section id="listingPage" class="module-page">
+        <section class="tool-panel listing-tool-panel">
+          <header>
+            <div>
+              <span class="tool-kicker">美客多 / 自动上架</span>
+              <h2>一键生成并刊登 Listing</h2>
+              <p>导入或手动添加领星 SKU，系统读取领星产品详情，自动组装标题、图片、描述、尺寸重量、价格、库存和类目后调用 Mercado 官方 API 上架。</p>
+            </div>
+            <div class="listing-status" id="listingStatus">待导入 SKU</div>
+          </header>
+          <section class="listing-controls">
+            <label>
+              <span>上架店铺</span>
+              <select id="listingStore"></select>
+            </label>
+            <label>
+              <span>默认站点</span>
+              <select id="listingSite">
+                <option value="MLM">墨西哥 MLM</option>
+              </select>
+            </label>
+            <label>
+              <span>默认数量</span>
+              <input id="listingDefaultQty" type="number" min="1" value="1" />
+            </label>
+            <label>
+              <span>默认 USD 售价</span>
+              <input id="listingDefaultPrice" type="number" min="0" step="0.01" placeholder="领星无价格时使用" />
+            </label>
+          </section>
+          <section class="listing-import">
+            <div class="listing-inline-import">
+              <input id="listingSkuText" type="text" placeholder="输入一个或多个 SKU，可用空格、逗号分隔" />
+              <span>也可以直接点“添加 SKU”生成空行后手动填写。</span>
+            </div>
+            <div class="listing-actions">
+              <button id="listingImportBtn" class="primary-action" type="button">批量导入 SKU</button>
+              <input id="listingFileInput" class="hidden-file" type="file" accept=".xlsx,.xls,.csv,.txt" />
+              <button id="listingAddBtn" type="button">添加 SKU</button>
+              <button id="listingSyncBtn" type="button" disabled>同步产品详情</button>
+              <button id="listingPublishBtn" class="primary-action" type="button" disabled>一键自动上架</button>
+              <button id="listingClearBtn" type="button">清空上架表</button>
+            </div>
+          </section>
+          <section class="listing-table-wrap">
+            <table class="listing-table">
+              <colgroup>
+                <col class="listing-col-sku" />
+                <col class="listing-col-image" />
+                <col class="listing-col-category" />
+                <col class="listing-col-price" />
+                <col class="listing-col-qty" />
+                <col class="listing-col-dim" />
+                <col class="listing-col-dim" />
+                <col class="listing-col-dim" />
+                <col class="listing-col-weight" />
+                <col class="listing-col-status" />
+                <col class="listing-col-result" />
+                <col class="listing-col-action" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>SKU / 标题</th>
+                  <th>图片</th>
+                  <th>类目</th>
+                  <th>价格</th>
+                  <th>数量</th>
+                  <th>长</th>
+                  <th>宽</th>
+                  <th>高</th>
+                  <th>重量</th>
+                  <th>状态</th>
+                  <th>结果</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="listingTbody">
+                <tr><td colspan="12" class="empty-table">添加 SKU 后开始同步领星产品详情</td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section class="listing-marketplace">
+            <header class="subsection-header">
+              <div>
+                <strong>美客多真实 Listing</strong>
+                <span>通过 Mercado 官方 API 读取当前店铺真实 Listing 列表，用于上架前对照。</span>
+              </div>
+              <div class="listing-marketplace-controls">
+                <select id="mercadoListingStore"></select>
+                <input id="mercadoListingQuery" type="text" placeholder="按 SKU / Listing ID 搜索" />
+                <button id="mercadoListingRefreshBtn" type="button">刷新 Listing</button>
+              </div>
+            </header>
+            <div class="listing-table-wrap">
+              <table class="listing-table marketplace-listing-table">
+                <colgroup>
+                  <col class="market-col-id" />
+                  <col class="market-col-title" />
+                  <col class="market-col-price" />
+                  <col class="market-col-stock" />
+                  <col class="market-col-status" />
+                  <col class="market-col-mlcode" />
+                  <col class="market-col-size" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>Listing / SKU</th>
+                    <th>标题</th>
+                    <th>价格</th>
+                    <th>库存</th>
+                    <th>状态</th>
+                    <th>ML code</th>
+                    <th>尺寸重量</th>
+                  </tr>
+                </thead>
+                <tbody id="mercadoListingTbody">
+                  <tr><td colspan="7" class="empty-table">点击“刷新 Listing”读取美客多真实列表</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="log-panel listing-log-panel">
+            <strong>上架日志</strong>
+            <pre id="listingLog"></pre>
+          </section>
+        </section>
+      </section>
+
+      <section id="mercadoProductDetailsPage" class="module-page tool-page">
+        <section class="tool-panel walmart-tool-panel">
+          <header>
+            <div>
+              <span class="tool-kicker">美客多 / 商品</span>
+              <h2>商品明细</h2>
+              <p>用于集中查看和维护美客多 SKU 资料：SKU、产品名、图片、箱规、尺寸重量、库存状态和上架/发货所需字段。</p>
+            </div>
+          </header>
+          <div class="walmart-action-row">
+            <input id="mercadoProductSearch" type="search" placeholder="按任意字段搜索" />
+            <button id="mercadoProductImportBtn" class="primary-action" type="button">导入商品明细</button>
+            <input id="mercadoProductFileInput" class="hidden-file" type="file" accept=".xlsx,.xls,.csv" />
+            <button id="mercadoProductAddBtn" type="button">添加商品</button>
+            <button id="mercadoProductDeleteSelectedBtn" type="button">删除所选</button>
+            <button id="mercadoProductClearBtn" type="button">清空明细</button>
+          </div>
+          <section class="walmart-table-wrap">
+            <table id="mercadoProductTable" class="walmart-table walmart-product-table">
+              <thead id="mercadoProductThead">
+                <tr><th>商品明细</th></tr>
+              </thead>
+              <tbody id="mercadoProductTbody">
+                <tr><td class="empty-table">导入 Excel 后展示 A 到 P 列，可直接编辑。</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </section>
+      </section>
+
+      <section id="walmartLabelSplitPage" class="module-page tool-page">
+        <section class="tool-panel">
+          <header>
+            <div>
+              <span class="tool-kicker">沃尔玛 / 箱唛拆分</span>
+              <h2>外箱标 PDF 拆分</h2>
+              <p>上传贴标明细 Excel 和整份外箱标 PDF，系统按 Excel 第 C 列产品名称、第 F 列箱数，从 PDF 第一页开始顺序拆分并生成 ZIP。</p>
+            </div>
+          </header>
+          <form id="walmartSplitForm" class="split-form">
+            <label>
+              <span>贴标明细 Excel</span>
+              <input id="walmartSplitExcel" type="file" accept=".xlsx,.xlsm,.xls" required />
+            </label>
+            <label>
+              <span>外箱标 PDF</span>
+              <input id="walmartSplitPdf" type="file" accept="application/pdf,.pdf" required />
+            </label>
+            <button id="walmartSplitBtn" class="primary-action" type="submit">开始拆分</button>
+          </form>
+          <div id="walmartSplitResult" class="split-result empty">
+            选择 Excel 和 PDF 后开始拆分。
+          </div>
+        </section>
+      </section>
+
+      <section id="walmartShipmentCreatePage" class="module-page tool-page">
+        <section class="tool-panel walmart-tool-panel">
+          <header>
+            <div>
+              <span class="tool-kicker">沃尔玛 / 发货</span>
+              <h2>创建货件</h2>
+              <p>用于沃尔玛发货计划预处理：导入发货商品、校验 SKU 明细、按货件名称分组，并为后续标签与装箱流程做准备。</p>
+            </div>
+          </header>
+          <div class="walmart-action-row">
+            <button id="walmartShipmentImportBtn" class="primary-action" type="button">批量导入商品</button>
+            <input id="walmartShipmentFileInput" class="hidden-file" type="file" accept=".xlsx,.xls,.csv" />
+            <button id="walmartShipmentAddBtn" type="button">添加商品</button>
+            <button id="walmartShipmentMatchBtn" type="button">同步商品明细</button>
+            <button id="walmartShipmentCreateBtn" type="button">创建货件</button>
+            <button id="walmartShipmentClearBtn" type="button">清空</button>
+          </div>
+          <div class="walmart-wfs-filterbar">
+            <select id="walmartWfsStoreFilter">
+              <option value="">全部店铺</option>
+            </select>
+            <select id="walmartWfsMatchFilter">
+              <option value="">全部平台状态</option>
+              <option value="matched">已匹配</option>
+              <option value="unmatched">未匹配</option>
+            </select>
+            <select id="walmartWfsLocalStatus">
+              <option value="">本地状态</option>
+              <option value="draft">草稿</option>
+              <option value="ready">可创建</option>
+            </select>
+            <select id="walmartWfsShipStatus">
+              <option value="">发货状况</option>
+              <option value="declared">已申报</option>
+              <option value="pending">待生成</option>
+            </select>
+            <select id="walmartWfsDiffFilter">
+              <option value="">申发差异</option>
+              <option value="boxless">缺箱数</option>
+              <option value="qtyless">缺数量</option>
+            </select>
+            <input id="walmartWfsCreatedFrom" type="date" />
+            <span class="date-dash">-</span>
+            <input id="walmartWfsCreatedTo" type="date" />
+            <select id="walmartWfsSearchType">
+              <option value="msku">MSKU</option>
+              <option value="shipment">货件名称</option>
+              <option value="gtin">GTIN</option>
+            </select>
+            <input id="walmartWfsSearch" type="search" placeholder="搜索内容" />
+            <button id="walmartWfsResetBtn" type="button">重置</button>
+          </div>
+          <div class="walmart-wfs-actions">
+            <button id="walmartWfsManualSyncBtn" type="button">手动同步货件</button>
+            <button id="walmartWfsPrintBtn" type="button">打印操作</button>
+            <button id="walmartWfsGenerateOrderBtn" type="button">生成发货单</button>
+            <button id="walmartWfsImportGenerateBtn" type="button">导入生成货件</button>
+          </div>
+          <div class="walmart-shipment-config">
+            <label>退货联系人<input id="walmartReturnName" type="text" placeholder="Return contact" /></label>
+            <label>电话<input id="walmartReturnPhone" type="text" placeholder="Phone" /></label>
+            <label>地址1<input id="walmartReturnAddress1" type="text" placeholder="Address line 1" /></label>
+            <label>城市<input id="walmartReturnCity" type="text" placeholder="City" /></label>
+            <label>州<input id="walmartReturnState" type="text" placeholder="State" /></label>
+            <label>邮编<input id="walmartReturnPostalCode" type="text" placeholder="Postal code" /></label>
+            <label>预计到仓<input id="walmartExpectedDeliveryDate" type="date" /></label>
+          </div>
+          <section class="walmart-wfs-preview">
+            <div class="walmart-wfs-preview-head">
+              <div>
+                <strong>WFS 货件预览</strong>
+                <span id="walmartWfsSummary">导入商品后按货件名称自动分组。</span>
+              </div>
+            </div>
+            <div class="walmart-table-wrap walmart-wfs-wrap">
+              <table class="walmart-table walmart-wfs-table">
+                <thead>
+                  <tr>
+                    <th>货件</th>
+                    <th>店铺</th>
+                    <th>国家</th>
+                    <th>物流中心编码</th>
+                    <th>平台状态</th>
+                    <th>申报量</th>
+                    <th>SKU</th>
+                    <th>箱数</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="walmartWfsPreviewTbody">
+                  <tr><td colspan="9" class="empty-table">导入商品后展示货件预览。</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="walmart-table-wrap">
+            <table class="walmart-table walmart-shipment-table">
+              <thead>
+                <tr>
+                  <th><input id="walmartShipmentSelectAll" type="checkbox" /></th>
+                  <th>店铺</th>
+                  <th>领星 SKU / 产品名称</th>
+                  <th>平台 SKU</th>
+                  <th>数量</th>
+                  <th>箱规</th>
+                  <th>箱数</th>
+                  <th>货件名称</th>
+                  <th>校验状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="walmartShipmentTbody">
+                <tr><td colspan="9" class="empty-table">导入发货测试表后，系统会用表格 SKU 匹配商品明细里的领星 SKU，并提交平台 SKU 创建沃尔玛货件。</td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section class="walmart-log-wrap">
+            <h3>沃尔玛发货日志</h3>
+            <pre id="walmartShipmentLog"></pre>
+          </section>
+        </section>
+      </section>
+
+      <section id="walmartProductDetailsPage" class="module-page tool-page">
+        <section class="tool-panel walmart-tool-panel">
+          <header>
+            <div>
+              <span class="tool-kicker">沃尔玛 / 商品</span>
+              <h2>商品明细</h2>
+              <p>用于集中查看和维护沃尔玛 SKU 资料：产品名、图片、箱规、尺寸重量、库存状态和标签所需字段。</p>
+            </div>
+          </header>
+          <div class="walmart-action-row">
+            <input id="walmartProductSearch" type="search" placeholder="按任意字段搜索" />
+            <button id="walmartProductImportBtn" class="primary-action" type="button">导入商品明细</button>
+            <input id="walmartProductFileInput" class="hidden-file" type="file" accept=".xlsx,.xls,.csv" />
+            <button id="walmartProductAddBtn" type="button">添加商品</button>
+            <button id="walmartProductDeleteSelectedBtn" type="button">删除所选</button>
+            <button id="walmartProductClearBtn" type="button">清空明细</button>
+          </div>
+          <section class="walmart-table-wrap">
+            <table id="walmartProductTable" class="walmart-table walmart-product-table">
+              <thead id="walmartProductThead">
+                <tr><th>商品明细</th></tr>
+              </thead>
+              <tbody id="walmartProductTbody">
+                <tr><td class="empty-table">导入 Excel 后展示 A 到 P 列，可直接编辑。</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>
+

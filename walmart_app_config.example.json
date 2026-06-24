@@ -1,0 +1,6 @@
+{
+  "client_id": "你的 Walmart Client ID",
+  "client_secret": "你的 Walmart Client Secret",
+  "base_url": "https://marketplace.walmartapis.com",
+  "sandbox": false
+}

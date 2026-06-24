@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>ML Cookie Binder</title>
+  <style>
+    body {
+      width: 280px;
+      margin: 0;
+      padding: 14px;
+      font: 13px/1.45 Arial, "Microsoft YaHei", sans-serif;
+      color: #17212b;
+      background: #f7faf9;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      margin: 10px 0;
+      color: #5f6f76;
+    }
+    select,
+    input,
+    button {
+      min-height: 34px;
+      border: 1px solid #cfd9d5;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font: inherit;
+      background: white;
+      color: #17212b;
+    }
+    button {
+      width: 100%;
+      margin-top: 8px;
+      border-color: #1f7a5a;
+      background: #1f7a5a;
+      color: white;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    button:disabled {
+      opacity: .6;
+      cursor: wait;
+    }
+    .status {
+      min-height: 36px;
+      margin-top: 10px;
+      padding: 8px;
+      border-radius: 6px;
+      background: white;
+      border: 1px solid #dce5e1;
+      color: #476069;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <h1>绑定 Mercado Cookie</h1>
+  <label>
+    店铺
+    <select id="store">
+      <option value="dgyz">美客多-DGYZ</option>
+      <option value="ms">美客多-MS</option>
+    </select>
+  </label>
+  <label>
+    本地网页地址
+    <input id="baseUrl" value="http://127.0.0.1:8790" />
+  </label>
+  <button id="bind">读取并绑定 Cookie</button>
+  <div id="status" class="status">先确认当前浏览器已经登录 Mercado 后台。</div>
+  <script src="popup.js"></script>
+</body>
+</html>

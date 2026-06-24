@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "ML Cookie Binder",
+  "version": "1.0.0",
+  "description": "Bind Mercado Libre Global Selling cookies to the local ML shipment tool.",
+  "permissions": ["cookies", "tabs", "storage"],
+  "host_permissions": [
+    "https://*.mercadolibre.com/*",
+    "https://*.mercadolibre.com.mx/*",
+    "http://127.0.0.1:8790/*",
+    "http://localhost:8790/*"
+  ],
+  "action": {
+    "default_title": "ML Cookie Binder",
+    "default_popup": "popup.html"
+  }
+}
