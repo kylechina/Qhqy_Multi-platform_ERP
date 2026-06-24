@@ -3984,10 +3984,11 @@ function Get-ListingSellerSku {
 }
 
 function New-MercadoListingSummary {
-    param($Item)
+    param($Item, [string]$ParentId = "")
     $pkg = Get-PackageInfo $Item
     [pscustomobject]@{
         id = [string]$Item.id
+        parentId = $ParentId
         title = [string]$Item.title
         sku = Get-ListingSellerSku $Item
         price = To-Number $Item.price
@@ -4005,6 +4006,29 @@ function New-MercadoListingSummary {
     }
 }
 
+function Get-MercadoMarketplaceChildItem {
+    param($Auth, $ParentItem, [string]$SiteId = "MLM")
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    if (-not $ParentItem) { return $null }
+    $parentId = [string]$ParentItem.id
+    if (-not ($parentId -like "CBT*")) { return $ParentItem }
+    if (-not $ParentItem.marketplace_items) {
+        try {
+            $mp = Invoke-MlApi -Auth $Auth -Uri "https://api.mercadolibre.com/items/$([Uri]::EscapeDataString($parentId))/marketplace_items"
+            $ParentItem | Add-Member -NotePropertyName marketplace_items -NotePropertyValue $mp.marketplace_items -Force
+        }
+        catch {}
+    }
+    foreach ($mp in @($ParentItem.marketplace_items)) {
+        $childId = [string]$mp.item_id
+        if (-not $childId) { continue }
+        if ($mp.site_id -and ([string]$mp.site_id).ToUpperInvariant() -ne $site) { continue }
+        try { return (Invoke-MlApi -Auth $Auth -Uri "https://api.mercadolibre.com/marketplace/items/$([Uri]::EscapeDataString($childId))") }
+        catch {}
+    }
+    return $null
+}
+
 function Get-MercadoListings {
     param([string]$Store, [string]$Query, [int]$Limit)
     if ($Limit -le 0) { $Limit = 30 }
@@ -4013,14 +4037,19 @@ function Get-MercadoListings {
     $auth = Get-Auth $storeCode
     $ids = New-Object System.Collections.Generic.List[string]
     if (-not [string]::IsNullOrWhiteSpace($Query)) {
-        $found = Search-ItemIds -Auth $auth -Sku $Query
-        foreach ($id in @($found.ids)) { if ($id -and -not $ids.Contains($id)) { $ids.Add($id) } }
-        if ($ids.Count -eq 0 -and $Query -match "^[A-Z]{3}\\d+") { $ids.Add($Query) }
+        if ($Query -match "^(CBT|ML[A-Z])\d+$") {
+            $ids.Add($Query.ToUpperInvariant()) | Out-Null
+        }
+        else {
+            $found = Search-ItemIds -Auth $auth -Sku $Query
+            foreach ($id in @($found.ids)) { if ($id -and -not $ids.Contains($id)) { $ids.Add($id) } }
+        }
     }
     else {
+        $searchLimit = [Math]::Min(200, [Math]::Max($Limit * 5, $Limit))
         foreach ($endpoint in @(
-            "https://api.mercadolibre.com/marketplace/users/$($auth.user_id)/items/search?limit=$Limit&offset=0",
-            "https://api.mercadolibre.com/users/$($auth.user_id)/items/search?limit=$Limit&offset=0"
+            "https://api.mercadolibre.com/marketplace/users/$($auth.user_id)/items/search?limit=$searchLimit&offset=0",
+            "https://api.mercadolibre.com/users/$($auth.user_id)/items/search?limit=$searchLimit&offset=0"
         )) {
             try {
                 $res = Invoke-MlApi -Auth $auth -Uri $endpoint
@@ -4034,8 +4063,18 @@ function Get-MercadoListings {
         }
     }
     $items = New-Object System.Collections.Generic.List[object]
-    foreach ($id in @($ids | Select-Object -First $Limit)) {
-        try { $items.Add((New-MercadoListingSummary (Get-ItemDetail -Auth $auth -Id $id))) | Out-Null }
+    foreach ($id in @($ids)) {
+        if ($items.Count -ge $Limit) { break }
+        try {
+            $item = Get-ItemDetail -Auth $auth -Id $id
+            $displayItem = Get-MercadoMarketplaceChildItem -Auth $auth -ParentItem $item -SiteId "MLM"
+            if (-not $displayItem) {
+                if ([string]$item.id -like "CBT*" -and [string]$item.status -eq "closed") { continue }
+                $displayItem = $item
+            }
+            $parentId = if ([string]$displayItem.id -ne [string]$item.id) { [string]$item.id } else { "" }
+            $items.Add((New-MercadoListingSummary -Item $displayItem -ParentId $parentId)) | Out-Null
+        }
         catch { $items.Add([pscustomobject]@{ id = [string]$id; error = $_.Exception.Message }) | Out-Null }
     }
     [pscustomobject]@{ ok = $true; store = $storeCode; query = $Query; count = $items.Count; items = $items.ToArray() }

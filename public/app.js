@@ -4227,7 +4227,7 @@ function renderMercadoListings() {
       : escapeHtml(item.id || "-");
     return `
       <tr>
-        <td><strong>${link}</strong><small>${escapeHtml(item.sku || "-")}</small></td>
+        <td><strong>${link}</strong><small>${escapeHtml(item.sku || "-")}${item.parentId ? ` · 父 ${escapeHtml(item.parentId)}` : ""}</small></td>
         <td>${escapeHtml(item.title || "-")}</td>
         <td>${escapeHtml(item.currencyId || "")} ${escapeHtml(item.price || "-")}</td>
         <td>${escapeHtml(item.quantity ?? "-")}<small>已售 ${escapeHtml(item.soldQuantity ?? 0)}</small></td>
