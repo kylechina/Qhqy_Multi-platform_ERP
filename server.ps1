@@ -3532,7 +3532,7 @@ function Start-MercadoCategoryCacheSync {
             $existing = Get-Content -LiteralPath $syncPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($existing.status -eq "running") {
                 $updated = [datetime]$existing.updatedAt
-                if (((Get-Date) - $updated).TotalHours -lt 2) {
+                if (((Get-Date) - $updated).TotalMinutes -lt 5) {
                     return [pscustomobject]@{ ok = $true; siteId = $site; started = $false; sync = $existing }
                 }
             }
@@ -3768,7 +3768,7 @@ function New-ListingTemplateWorkbookBytes {
 }
 
 function New-ListingDraftFromRow {
-    param($Auth, $Row, [string]$SiteId, [int]$DefaultQuantity, [double]$DefaultPrice)
+    param($Auth, $Row, [string]$SiteId, $DefaultQuantity, [double]$DefaultPrice)
     $sku = ([string]$Row.sku).Trim()
     if (-not $sku) { throw "缺少 SKU" }
     $title = ([string]$Row.title).Trim()
@@ -3778,7 +3778,9 @@ function New-ListingDraftFromRow {
     if (-not $categoryId) { $categoryId = Find-MercadoCategory -Auth $Auth -SiteId $SiteId -Title $title }
     $price = To-Number $Row.price
     if (-not $price -and $DefaultPrice -gt 0) { $price = $DefaultPrice }
-    $qty = [int]([Math]::Max(1, $(if ($Row.quantity) { To-Number $Row.quantity } else { $DefaultQuantity })))
+    $qty = $null
+    if (-not [string]::IsNullOrWhiteSpace([string]$Row.quantity)) { $qty = [int]([Math]::Max(0, (To-Number $Row.quantity))) }
+    elseif (-not [string]::IsNullOrWhiteSpace([string]$DefaultQuantity)) { $qty = [int]([Math]::Max(0, (To-Number $DefaultQuantity))) }
     $brand = ([string]$Row.brand).Trim()
     if (-not $brand) { $brand = "Generic" }
     $model = ([string]$Row.model).Trim()
@@ -3817,7 +3819,6 @@ function New-ListingDraftFromRow {
         category_id = $categoryId
         price = $price
         currency_id = $currency
-        available_quantity = $qty
         buying_mode = "buy_it_now"
         condition = $condition
         listing_type_id = $listingType
@@ -3826,12 +3827,13 @@ function New-ListingDraftFromRow {
         description = [ordered]@{ plain_text = $description }
         sites_to_sell = @([ordered]@{ site_id = $SiteId })
     }
+    if ($null -ne $qty) { $draft["available_quantity"] = $qty }
     [pscustomobject]@{
         sku = $sku
         title = $title
         categoryId = $categoryId
         price = $price
-        quantity = $qty
+        quantity = $(if ($null -ne $qty) { $qty } else { $null })
         imageCount = $images.Count
         dimensions = if ($length -or $width -or $height) { "$length x $width x $height cm" } else { "" }
         weight = if ($weight) { "$weight kg" } else { "" }
@@ -3840,7 +3842,7 @@ function New-ListingDraftFromRow {
 }
 
 function New-ListingDraftFromLingxing {
-    param($Auth, [string]$Sku, [string]$SiteId, [int]$DefaultQuantity, [double]$DefaultPrice)
+    param($Auth, [string]$Sku, [string]$SiteId, $DefaultQuantity, [double]$DefaultPrice)
     $product = Get-LingxingProductBySku -Sku $Sku
     $englishTitle = [string](Get-NestedProp -Object $product -Names @("title_en", "product_name_en", "english_name", "item_name", "product_name", "name", "title"))
     $cnTitle = [string](Get-NestedProp -Object $product -Names @("product_name_cn", "cn_name", "local_name", "commodity_name", "product_name", "name"))
@@ -3852,7 +3854,8 @@ function New-ListingDraftFromLingxing {
     $model = [string](Get-NestedProp -Object $product -Names @("model", "model_no", "product_model"))
     $price = To-Number (Get-NestedProp -Object $product -Names @("price_usd", "usd_price", "sale_price", "price", "unit_price"))
     if (-not $price -and $DefaultPrice -gt 0) { $price = $DefaultPrice }
-    $qty = [int]([Math]::Max(1, $DefaultQuantity))
+    $qty = $null
+    if (-not [string]::IsNullOrWhiteSpace([string]$DefaultQuantity)) { $qty = [int]([Math]::Max(0, (To-Number $DefaultQuantity))) }
     $length = To-Number (Get-NestedProp -Object $product -Names @("package_length", "pack_length", "length", "long"))
     $width = To-Number (Get-NestedProp -Object $product -Names @("package_width", "pack_width", "width"))
     $height = To-Number (Get-NestedProp -Object $product -Names @("package_height", "pack_height", "height"))
@@ -3874,7 +3877,6 @@ function New-ListingDraftFromLingxing {
         category_id = $categoryId
         price = $price
         currency_id = "USD"
-        available_quantity = $qty
         buying_mode = "buy_it_now"
         condition = "new"
         listing_type_id = "gold_special"
@@ -3883,13 +3885,14 @@ function New-ListingDraftFromLingxing {
         description = [ordered]@{ plain_text = $description }
         sites_to_sell = @([ordered]@{ site_id = $SiteId })
     }
+    if ($null -ne $qty) { $draft["available_quantity"] = $qty }
     [pscustomobject]@{
         sku = $Sku
         title = $englishTitle
         cnTitle = $cnTitle
         categoryId = $categoryId
         price = $price
-        quantity = $qty
+        quantity = $(if ($null -ne $qty) { $qty } else { $null })
         imageCount = $images.Count
         dimensions = if ($length -or $width -or $height) { "$length x $width x $height cm" } else { "" }
         weight = if ($weight) { "$weight kg" } else { "" }
@@ -3911,10 +3914,10 @@ function New-ListingDrafts {
             try {
                 $hasManualDetail = $row.title -or $row.categoryId -or $row.price -or $row.images -or $row.brand -or $row.model
                 if ($hasManualDetail) {
-                    $results.Add((New-ListingDraftFromRow -Auth $auth -Row $row -SiteId $siteId -DefaultQuantity ([int](To-Number $Payload.defaultQuantity)) -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
+                    $results.Add((New-ListingDraftFromRow -Auth $auth -Row $row -SiteId $siteId -DefaultQuantity $Payload.defaultQuantity -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
                 }
                 else {
-                    $results.Add((New-ListingDraftFromLingxing -Auth $auth -Sku $skuText -SiteId $siteId -DefaultQuantity ([int](To-Number $Payload.defaultQuantity)) -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
+                    $results.Add((New-ListingDraftFromLingxing -Auth $auth -Sku $skuText -SiteId $siteId -DefaultQuantity $Payload.defaultQuantity -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
                 }
             }
             catch {
@@ -3927,7 +3930,7 @@ function New-ListingDrafts {
         $text = ([string]$sku).Trim()
         if (-not $text) { continue }
         try {
-            $results.Add((New-ListingDraftFromLingxing -Auth $auth -Sku $text -SiteId $siteId -DefaultQuantity ([int](To-Number $Payload.defaultQuantity)) -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
+            $results.Add((New-ListingDraftFromLingxing -Auth $auth -Sku $text -SiteId $siteId -DefaultQuantity $Payload.defaultQuantity -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
         }
         catch {
             $results.Add([pscustomobject]@{ sku = $text; error = $_.Exception.Message }) | Out-Null

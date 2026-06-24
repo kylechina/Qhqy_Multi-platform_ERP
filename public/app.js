@@ -3027,6 +3027,7 @@ function extractMercadoCategoryId(value) {
 }
 
 function createListingRow(sku = "") {
+  const defaultQty = clean(el.listingDefaultQty?.value);
   return {
     id: Date.now() + Math.floor(Math.random() * 100000),
     sku,
@@ -3043,7 +3044,7 @@ function createListingRow(sku = "") {
     categoryCandidates: [],
     categoryRequired: [],
     price: "",
-    quantity: number(el.listingDefaultQty?.value) || 1,
+    quantity: defaultQty ? number(defaultQty) : "",
     imageCount: 0,
     dimensions: "",
     length: "",
@@ -3058,6 +3059,8 @@ function createListingRow(sku = "") {
 
 function createListingRowFromImport(data = {}) {
   const row = createListingRow(data.sku || "");
+  const importedQty = clean(data.quantity);
+  const defaultQty = clean(el.listingDefaultQty?.value);
   Object.assign(row, {
     title: data.title || "",
     categoryId: extractMercadoCategoryId(data.categoryId || ""),
@@ -3069,7 +3072,7 @@ function createListingRowFromImport(data = {}) {
     images: data.images || "",
     description: data.description || "",
     price: data.price || "",
-    quantity: number(data.quantity) || number(el.listingDefaultQty?.value) || 1,
+    quantity: importedQty ? number(importedQty) : (defaultQty ? number(defaultQty) : ""),
     length: data.length || "",
     width: data.width || "",
     height: data.height || "",
@@ -4196,7 +4199,7 @@ function renderListingRows() {
           ${requiredAttrs}
         </td>
         <td><input data-action="editListingPrice" type="number" step="0.01" min="0" value="${escapeAttr(row.price || "")}" /></td>
-        <td><input data-action="editListingQty" type="number" min="1" value="${escapeAttr(row.quantity || 1)}" /></td>
+        <td><input data-action="editListingQty" type="number" min="0" value="${escapeAttr(row.quantity || "")}" placeholder="可空" /></td>
         <td><input data-action="editListingLength" inputmode="decimal" value="${escapeAttr(formatDimensionInputValue(row, "length"))}" placeholder="cm" /></td>
         <td><input data-action="editListingWidth" inputmode="decimal" value="${escapeAttr(formatDimensionInputValue(row, "width"))}" placeholder="cm" /></td>
         <td><input data-action="editListingHeight" inputmode="decimal" value="${escapeAttr(formatDimensionInputValue(row, "height"))}" placeholder="cm" /></td>
@@ -4310,7 +4313,7 @@ async function syncListingDrafts() {
       body: JSON.stringify({
         store,
         siteId: el.listingSite?.value || "MLM",
-        defaultQuantity: number(el.listingDefaultQty?.value) || 1,
+        defaultQuantity: clean(el.listingDefaultQty?.value),
         defaultPrice: number(el.listingDefaultPrice?.value) || 0,
         rows: state.listingRows.map((row) => ({
           sku: row.sku,
@@ -4318,7 +4321,7 @@ async function syncListingDrafts() {
           categoryId: extractMercadoCategoryId(row.categoryId),
           price: row.price,
           currencyId: row.currencyId,
-          quantity: row.quantity,
+          quantity: clean(row.quantity),
           condition: row.condition,
           listingTypeId: row.listingTypeId,
           brand: row.brand,
@@ -4346,7 +4349,7 @@ async function syncListingDrafts() {
           title: item.title || row.title,
           categoryId: item.categoryId || row.categoryId,
           price: item.price || row.price,
-          quantity: item.quantity || row.quantity,
+          quantity: item.quantity || row.quantity || "",
           imageCount: item.imageCount || 0,
           dimensions: item.dimensions || "",
           ...splitListingDimensions(item.dimensions || ""),
@@ -4378,7 +4381,8 @@ async function publishListings() {
     row.draft.title = row.title || row.draft.title;
     row.draft.category_id = extractMercadoCategoryId(row.categoryId) || row.draft.category_id;
     row.draft.price = number(row.price) || row.draft.price;
-    row.draft.available_quantity = number(row.quantity) || row.draft.available_quantity || 1;
+    if (clean(row.quantity)) row.draft.available_quantity = number(row.quantity);
+    else if (row.draft.available_quantity !== undefined) delete row.draft.available_quantity;
     row.status = "发布中";
   }
   renderListingRows();
@@ -4678,11 +4682,6 @@ document.querySelectorAll(".platform-subtab").forEach((button) => {
 
 if (el.listingImportBtn) {
   el.listingImportBtn.addEventListener("click", () => {
-    const pasted = parseSkuText(el.listingSkuText?.value);
-    if (pasted.length) {
-      addListingSkus(pasted);
-      return;
-    }
     el.listingFileInput?.click();
   });
 }
@@ -4716,9 +4715,7 @@ if (el.listingCategorySyncBtn) {
 }
 if (el.listingAddBtn) {
   el.listingAddBtn.addEventListener("click", () => {
-    const pasted = parseSkuText(el.listingSkuText?.value);
-    if (pasted.length) addListingSkus(pasted);
-    else addEmptyListingRow();
+    addEmptyListingRow();
   });
 }
 if (el.listingSyncBtn) el.listingSyncBtn.addEventListener("click", syncListingDrafts);
@@ -4766,7 +4763,7 @@ if (el.listingTbody) {
     if (action === "editListingTitle") row.title = event.target.value;
     if (action === "editListingCategory") row.categoryId = extractMercadoCategoryId(event.target.value);
     if (action === "editListingPrice") row.price = event.target.value;
-    if (action === "editListingQty") row.quantity = number(event.target.value) || 1;
+    if (action === "editListingQty") row.quantity = clean(event.target.value) ? number(event.target.value) : "";
     if (action === "editListingLength") row.length = event.target.value.trim();
     if (action === "editListingWidth") row.width = event.target.value.trim();
     if (action === "editListingHeight") row.height = event.target.value.trim();
@@ -4775,7 +4772,8 @@ if (el.listingTbody) {
       row.draft.title = row.title || row.draft.title;
       row.draft.category_id = extractMercadoCategoryId(row.categoryId) || row.draft.category_id;
       row.draft.price = number(row.price) || row.draft.price;
-      row.draft.available_quantity = number(row.quantity) || row.draft.available_quantity || 1;
+      if (clean(row.quantity)) row.draft.available_quantity = number(row.quantity);
+      else if (row.draft.available_quantity !== undefined) delete row.draft.available_quantity;
     }
     saveProgress();
   });

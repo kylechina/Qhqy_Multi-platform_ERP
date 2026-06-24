@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ML 创建货件</title>
     <link rel="stylesheet" href="/styles.css" />
-    <script defer src="/app.js?v=20260624-listing-category-cache"></script>
+    <script defer src="/app.js?v=20260624-listing-clean-ui"></script>
   </head>
   <body>
     <aside class="platform-sidebar" aria-label="平台">
@@ -549,8 +549,7 @@
           <header>
             <div>
               <span class="tool-kicker">美客多 / 自动上架</span>
-              <h2>一键生成并刊登 Listing</h2>
-              <p>导入或手动添加领星 SKU，系统读取领星产品详情，自动组装标题、图片、描述、尺寸重量、价格、库存和类目后调用 Mercado 官方 API 上架。</p>
+              <h2>一键生成并刊登 Listing <span class="listing-title-note">导入表格或添加空行后填写，系统读取/组装标题、图片、描述、尺寸重量、价格和类目，再调用 Mercado 官方 API 上架。</span></h2>
             </div>
             <div class="listing-status" id="listingStatus">待导入 SKU</div>
           </header>
@@ -567,7 +566,7 @@
             </label>
             <label>
               <span>默认数量</span>
-              <input id="listingDefaultQty" type="number" min="1" value="1" />
+              <input id="listingDefaultQty" type="number" min="0" placeholder="Full 仓可不填" />
             </label>
             <label>
               <span>默认 USD 售价</span>
@@ -575,10 +574,6 @@
             </label>
           </section>
           <section class="listing-import">
-            <div class="listing-inline-import">
-              <input id="listingSkuText" type="text" placeholder="输入一个或多个 SKU，可用空格、逗号分隔" />
-              <span>也可以直接点“添加 SKU”生成空行后手动填写。</span>
-            </div>
             <div class="listing-actions">
               <button id="listingImportBtn" class="primary-action" type="button">批量导入 SKU</button>
               <input id="listingFileInput" class="hidden-file" type="file" accept=".xlsx,.xls,.csv,.txt" />

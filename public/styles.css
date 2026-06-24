@@ -504,6 +504,17 @@ main {
   font-size: 12px;
 }
 
+.listing-title-note {
+  display: inline-block;
+  margin-left: 12px;
+  max-width: 780px;
+  color: #52677d;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+  vertical-align: middle;
+}
+
 .listing-controls {
   display: grid;
   grid-template-columns: 180px 180px 120px 160px;
