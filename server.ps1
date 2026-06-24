@@ -3514,6 +3514,17 @@ function Get-ListingCategoryCacheStatus {
     if (Test-Path -LiteralPath $syncPath) {
         try { $sync = Get-Content -LiteralPath $syncPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
     }
+    if ($sync -and $sync.status -eq "running") {
+        try {
+            $syncUpdated = [datetime]$sync.updatedAt
+            if (((Get-Date) - $syncUpdated).TotalMinutes -gt 5) {
+                $sync.status = "stopped"
+                $sync.message = "同步进程已停止，可重新启动"
+                $sync | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $syncPath -Encoding UTF8
+            }
+        }
+        catch {}
+    }
     [pscustomobject]@{
         ok = $true
         siteId = $site
@@ -3532,7 +3543,8 @@ function Start-MercadoCategoryCacheSync {
             $existing = Get-Content -LiteralPath $syncPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($existing.status -eq "running") {
                 $updated = [datetime]$existing.updatedAt
-                if (((Get-Date) - $updated).TotalMinutes -lt 5) {
+                $runningJobs = @(Get-Job | Where-Object { $_.State -eq "Running" -and $_.Name -like "mercado-category-$site*" })
+                if ($runningJobs.Count -gt 0 -and ((Get-Date) - $updated).TotalMinutes -lt 5) {
                     return [pscustomobject]@{ ok = $true; siteId = $site; started = $false; sync = $existing }
                 }
             }
@@ -3543,7 +3555,7 @@ function Start-MercadoCategoryCacheSync {
     $accessToken = [string]$auth.access_token
     $cachePath = Get-ListingCategoryCachePath -SiteId $site
     $rootDir = $ListingCategoryCacheDir
-    $job = Start-Job -ArgumentList $site, $accessToken, $cachePath, $syncPath, $rootDir -ScriptBlock {
+    $job = Start-Job -Name "mercado-category-$site" -ArgumentList $site, $accessToken, $cachePath, $syncPath, $rootDir -ScriptBlock {
         param($SiteId, $AccessToken, $CachePath, $SyncPath, $RootDir)
         $ErrorActionPreference = "Stop"
         if (-not (Test-Path -LiteralPath $RootDir)) { New-Item -ItemType Directory -Path $RootDir -Force | Out-Null }
@@ -3558,6 +3570,15 @@ function Start-MercadoCategoryCacheSync {
                 message = $Message
                 updatedAt = (Get-Date).ToString("o")
             } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $SyncPath -Encoding UTF8
+        }
+        function Write-CategoryCache {
+            param($Rows)
+            [ordered]@{
+                siteId = $SiteId
+                updatedAt = (Get-Date).ToString("o")
+                partial = $true
+                categories = @($Rows)
+            } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $CachePath -Encoding UTF8
         }
         function Invoke-CategoryApi {
             param([string]$Uri)
@@ -3605,8 +3626,9 @@ function Start-MercadoCategoryCacheSync {
                     path = $pathText
                     label = "$($detail.id) | $pathText"
                 }) | Out-Null
+                if ($rows.Count % 200 -eq 0) { Write-CategoryCache $rows.ToArray() }
             }
-            $record = [ordered]@{ siteId = $SiteId; updatedAt = (Get-Date).ToString("o"); categories = $rows.ToArray() }
+            $record = [ordered]@{ siteId = $SiteId; updatedAt = (Get-Date).ToString("o"); partial = $false; categories = $rows.ToArray() }
             $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $CachePath -Encoding UTF8
             Write-State "done" $rows.Count $visited 0 "同步完成"
         }
