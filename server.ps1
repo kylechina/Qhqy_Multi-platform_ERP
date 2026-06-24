@@ -7,6 +7,8 @@
 )
 
 $ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $PublicDir = Join-Path $PSScriptRoot "public"
 $OutputDir = Join-Path $PSScriptRoot "outputs"
 $CallbackScript = Join-Path $ReportsRoot "mercado_callback_server.ps1"
@@ -17,6 +19,7 @@ $BrowserProfilesDir = Join-Path $PSScriptRoot "browser_profiles"
 $AsyncJobsDir = Join-Path $PSScriptRoot "async_jobs"
 $StockGridCacheDir = Join-Path $PSScriptRoot "stock_grid_cache"
 $LookupResultCacheDir = Join-Path $PSScriptRoot "lookup_result_cache"
+$ListingCategoryCacheDir = Join-Path $PSScriptRoot "listing_category_cache"
 $MaterialTemplatePath = "D:\OneDrive\Desktop\美客多DGYZ+68658577+三脚架、沙发灯+6.9\美客多DGYZ+68658577 - 贴标明细.xlsx"
 $SalesUnitPricePath = "D:\OneDrive\Desktop\美客多-sku销售单价.xlsx"
 $ProductPackInfoPath = "D:\OneDrive\QY\产品\产品信息-亮哥6.17.xlsx"
@@ -3399,6 +3402,218 @@ function Get-MercadoCategoryAttributes {
     }
 }
 
+function ConvertTo-ExcelColumnName {
+    param([int]$Index)
+    $name = ""
+    $n = $Index
+    while ($n -gt 0) {
+        $n--
+        $name = [char](65 + ($n % 26)) + $name
+        $n = [Math]::Floor($n / 26)
+    }
+    $name
+}
+
+function Escape-XmlText {
+    param([string]$Text)
+    [System.Security.SecurityElement]::Escape([string]$Text)
+}
+
+function New-XlsxInlineCellXml {
+    param([int]$Row, [int]$Column, [string]$Value)
+    $ref = "$(ConvertTo-ExcelColumnName $Column)$Row"
+    $text = Escape-XmlText $Value
+    "<c r=`"$ref`" t=`"inlineStr`"><is><t>$text</t></is></c>"
+}
+
+function New-XlsxSheetXml {
+    param(
+        [object[]]$Rows,
+        [string]$Dimension = "",
+        [string]$DataValidationFormula = "",
+        [string]$DataValidationRange = ""
+    )
+    $rowXml = New-Object System.Collections.Generic.List[string]
+    for ($r = 0; $r -lt $Rows.Count; $r++) {
+        $values = @($Rows[$r])
+        $cells = New-Object System.Collections.Generic.List[string]
+        for ($c = 0; $c -lt $values.Count; $c++) {
+            $value = [string]$values[$c]
+            if ($value -ne "") { $cells.Add((New-XlsxInlineCellXml -Row ($r + 1) -Column ($c + 1) -Value $value)) | Out-Null }
+        }
+        $rowXml.Add("<row r=`"$($r + 1)`">$($cells -join '')</row>") | Out-Null
+    }
+    if (-not $Dimension) {
+        $lastCol = 1
+        foreach ($row in $Rows) { $lastCol = [Math]::Max($lastCol, @($row).Count) }
+        $Dimension = "A1:$(ConvertTo-ExcelColumnName $lastCol)$([Math]::Max(1, $Rows.Count))"
+    }
+    $validationXml = ""
+    if ($DataValidationFormula -and $DataValidationRange) {
+        $formula = Escape-XmlText $DataValidationFormula
+        $validationXml = "<dataValidations count=`"1`"><dataValidation type=`"list`" allowBlank=`"1`" showErrorMessage=`"1`" sqref=`"$DataValidationRange`"><formula1>$formula</formula1></dataValidation></dataValidations>"
+    }
+    @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="$Dimension"/>
+  <sheetViews><sheetView workbookViewId="0"/></sheetViews>
+  <sheetFormatPr defaultRowHeight="18"/>
+  <sheetData>
+    $($rowXml -join "`n    ")
+  </sheetData>
+  $validationXml
+</worksheet>
+"@
+}
+
+function Add-ZipTextEntry {
+    param($Archive, [string]$Name, [string]$Text)
+    $entry = $Archive.CreateEntry($Name, [System.IO.Compression.CompressionLevel]::Optimal)
+    $stream = $entry.Open()
+    try {
+        $writer = New-Object System.IO.StreamWriter($stream, (New-Object System.Text.UTF8Encoding($false)))
+        try { $writer.Write($Text) } finally { $writer.Dispose() }
+    }
+    finally { $stream.Dispose() }
+}
+
+function Get-ListingCategoryCachePath {
+    param([string]$SiteId)
+    if (-not (Test-Path -LiteralPath $ListingCategoryCacheDir)) {
+        New-Item -ItemType Directory -Path $ListingCategoryCacheDir -Force | Out-Null
+    }
+    Join-Path $ListingCategoryCacheDir "$($SiteId.ToUpperInvariant()).json"
+}
+
+function Add-MercadoCategoryNode {
+    param($Auth, [string]$CategoryId, [string[]]$ParentNames, [System.Collections.Generic.List[object]]$Rows, [int]$MaxCategories)
+    if ($Rows.Count -ge $MaxCategories) { return }
+    try {
+        $detail = Invoke-MlApi -Auth $Auth -Uri "https://api.mercadolibre.com/categories/$([Uri]::EscapeDataString($CategoryId))"
+    }
+    catch { return }
+    $name = [string]$detail.name
+    $path = @($ParentNames + @($name)) | Where-Object { $_ }
+    $children = @($detail.children_categories)
+    if ($children.Count -eq 0) {
+        $Rows.Add([pscustomobject]@{
+            categoryId = [string]$detail.id
+            categoryName = $name
+            path = ($path -join " > ")
+            label = "$($detail.id) | $($path -join ' > ')"
+        }) | Out-Null
+        return
+    }
+    foreach ($child in $children) {
+        if ($Rows.Count -ge $MaxCategories) { break }
+        Add-MercadoCategoryNode -Auth $Auth -CategoryId ([string]$child.id) -ParentNames $path -Rows $Rows -MaxCategories $MaxCategories
+    }
+}
+
+function Get-MercadoCategoryTree {
+    param([string]$Store = "dgyz", [string]$SiteId = "MLM", [int]$MaxCategories = 5000)
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    $cachePath = Get-ListingCategoryCachePath -SiteId $site
+    if (Test-Path -LiteralPath $cachePath) {
+        try {
+            $cached = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $age = (Get-Date) - ([datetime]$cached.updatedAt)
+            if ($cached.categories -and @($cached.categories).Count -ge $MaxCategories -and $age.TotalDays -lt 7) {
+                return [pscustomobject]@{ ok = $true; siteId = $site; source = "cache"; updatedAt = $cached.updatedAt; categories = @($cached.categories) }
+            }
+        }
+        catch {}
+    }
+    $auth = Get-Auth $Store
+    $topRaw = Invoke-MlApi -Auth $auth -Uri "https://api.mercadolibre.com/sites/$site/categories"
+    $topCategories = if ($topRaw.PSObject.Properties.Name -contains "value") { @($topRaw.value) } else { @($topRaw) }
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($top in $topCategories) {
+        if ($rows.Count -ge $MaxCategories) { break }
+        Add-MercadoCategoryNode -Auth $auth -CategoryId ([string]$top.id) -ParentNames @() -Rows $rows -MaxCategories $MaxCategories
+    }
+    $record = [ordered]@{ siteId = $site; updatedAt = (Get-Date).ToString("o"); categories = $rows.ToArray() }
+    $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cachePath -Encoding UTF8
+    [pscustomobject]@{ ok = $true; siteId = $site; source = "api"; updatedAt = $record.updatedAt; categories = $rows.ToArray() }
+}
+
+function New-ListingTemplateWorkbookBytes {
+    param([string]$Store = "dgyz", [string]$SiteId = "MLM", [int]$MaxCategories = 5000)
+    $categoryData = Get-MercadoCategoryTree -Store $Store -SiteId $SiteId -MaxCategories $MaxCategories
+    $headers = @("SKU", "标题", "类目ID", "价格", "币种", "数量", "成色", "上架类型", "品牌", "型号", "图片URL", "描述", "长cm", "宽cm", "高cm", "重量kg", "属性:COLOR", "属性:MATERIAL")
+    $mainRows = @(
+        $headers,
+        @("SP-DEMO-001", "Titulo en español, máximo 60 caracteres", "MLM189886 | Juegos y Juguetes > Patines y Patinetas > Patinetas", "49.99", "USD", "10", "new", "gold_special", "Generic", "Modelo demo", "https://example.com/image1.jpg;https://example.com/image2.jpg", "Descripción del producto en español.", "55", "15", "30", "2.4", "Negro", "Plástico")
+    )
+    $categoryRows = New-Object System.Collections.Generic.List[object]
+    $categoryRows.Add(@("类目ID", "类目名称", "完整路径", "下拉显示")) | Out-Null
+    foreach ($cat in @($categoryData.categories)) {
+        $categoryRows.Add(@([string]$cat.categoryId, [string]$cat.categoryName, [string]$cat.path, [string]$cat.label)) | Out-Null
+    }
+    $lastCategoryRow = [Math]::Max(2, $categoryRows.Count)
+    $validationFormula = "'类目表'!" + '$D$2:$D$' + $lastCategoryRow
+    $sheet1 = New-XlsxSheetXml -Rows $mainRows -DataValidationFormula $validationFormula -DataValidationRange "C2:C5000"
+    $sheet2 = New-XlsxSheetXml -Rows $categoryRows.ToArray()
+    $memory = New-Object System.IO.MemoryStream
+    $archive = New-Object System.IO.Compression.ZipArchive($memory, [System.IO.Compression.ZipArchiveMode]::Create, $true)
+    try {
+        Add-ZipTextEntry $archive "[Content_Types].xml" @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>
+'@
+        Add-ZipTextEntry $archive "_rels/.rels" @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>
+'@
+        Add-ZipTextEntry $archive "xl/workbook.xml" @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="美客多上架模板" sheetId="1" r:id="rId1"/>
+    <sheet name="类目表" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>
+'@
+        Add-ZipTextEntry $archive "xl/_rels/workbook.xml.rels" @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>
+'@
+        Add-ZipTextEntry $archive "xl/styles.xml" @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>
+'@
+        Add-ZipTextEntry $archive "xl/worksheets/sheet1.xml" $sheet1
+        Add-ZipTextEntry $archive "xl/worksheets/sheet2.xml" $sheet2
+    }
+    finally {
+        $archive.Dispose()
+    }
+    $bytes = $memory.ToArray()
+    $memory.Dispose()
+    $bytes
+}
+
 function New-ListingDraftFromRow {
     param($Auth, $Row, [string]$SiteId, [int]$DefaultQuantity, [double]$DefaultPrice)
     $sku = ([string]$Row.sku).Trim()
@@ -3406,6 +3621,7 @@ function New-ListingDraftFromRow {
     $title = ([string]$Row.title).Trim()
     if (-not $title) { $title = $sku }
     $categoryId = ([string]$Row.categoryId).Trim()
+    if ($categoryId -match "\bML[A-Z]\d+\b") { $categoryId = $matches[0].ToUpperInvariant() }
     if (-not $categoryId) { $categoryId = Find-MercadoCategory -Auth $Auth -SiteId $SiteId -Title $title }
     $price = To-Number $Row.price
     if (-not $price -and $DefaultPrice -gt 0) { $price = $DefaultPrice }
@@ -5255,8 +5471,26 @@ try {
                 continue
             }
 
+            if ($path -eq "/api/listing/category-tree" -and $request.HttpMethod -eq "GET") {
+                Send-Json $response (Get-MercadoCategoryTree `
+                    -Store $(if ($request.QueryString["store"]) { $request.QueryString["store"] } else { "dgyz" }) `
+                    -SiteId $(if ($request.QueryString["siteId"]) { $request.QueryString["siteId"] } else { "MLM" }) `
+                    -MaxCategories ([int]$(if ($request.QueryString["limit"]) { $request.QueryString["limit"] } else { 5000 })))
+                continue
+            }
+
             if ($path -eq "/api/listing/category-attributes" -and $request.HttpMethod -eq "GET") {
                 Send-Json $response (Get-MercadoCategoryAttributes -CategoryId $request.QueryString["categoryId"])
+                continue
+            }
+
+            if ($path -eq "/api/listing/template" -and $request.HttpMethod -eq "GET") {
+                $bytes = New-ListingTemplateWorkbookBytes `
+                    -Store $(if ($request.QueryString["store"]) { $request.QueryString["store"] } else { "dgyz" }) `
+                    -SiteId $(if ($request.QueryString["siteId"]) { $request.QueryString["siteId"] } else { "MLM" }) `
+                    -MaxCategories ([int]$(if ($request.QueryString["limit"]) { $request.QueryString["limit"] } else { 5000 }))
+                $response.Headers.Add("Content-Disposition", "attachment; filename=""mercado_listing_template.xlsx""")
+                Send-Bytes -Response $response -Bytes $bytes -ContentType "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 continue
             }
 

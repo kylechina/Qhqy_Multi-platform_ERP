@@ -5,6 +5,7 @@ browser_profiles/
 lookup_result_cache/
 stock_grid_cache/
 shared_product_details/
+listing_category_cache/
 
 *.log
 *.zip

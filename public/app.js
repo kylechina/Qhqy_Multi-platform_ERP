@@ -3019,6 +3019,12 @@ function collectListingAttributes(row, headers) {
   return attrs;
 }
 
+function extractMercadoCategoryId(value) {
+  const text = clean(value);
+  const match = text.match(/\bML[A-Z]\d+\b/i);
+  return match ? match[0].toUpperCase() : text;
+}
+
 function createListingRow(sku = "") {
   return {
     id: Date.now() + Math.floor(Math.random() * 100000),
@@ -3053,7 +3059,7 @@ function createListingRowFromImport(data = {}) {
   const row = createListingRow(data.sku || "");
   Object.assign(row, {
     title: data.title || "",
-    categoryId: data.categoryId || "",
+    categoryId: extractMercadoCategoryId(data.categoryId || ""),
     currencyId: data.currencyId || "USD",
     condition: data.condition || "new",
     listingTypeId: data.listingTypeId || "gold_special",
@@ -3180,35 +3186,24 @@ async function importListingFile(file) {
 }
 
 async function downloadListingTemplate() {
-  await ensureXlsxLoaded();
-  const rows = [
-    LISTING_TEMPLATE_HEADERS,
-    [
-      "SP-DEMO-001",
-      "Titulo en español, máximo 60 caracteres",
-      "MLM189886",
-      "49.99",
-      "USD",
-      "10",
-      "new",
-      "gold_special",
-      "Generic",
-      "Modelo demo",
-      "https://example.com/image1.jpg;https://example.com/image2.jpg",
-      "Descripción del producto en español.",
-      "55",
-      "15",
-      "30",
-      "2.4",
-      "Negro",
-      "Plástico",
-    ],
-  ];
-  const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet["!cols"] = LISTING_TEMPLATE_HEADERS.map((header) => ({ wch: Math.max(12, header.length + 4) }));
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, "美客多上架模板");
-  XLSX.writeFile(workbook, "美客多上架模板.xlsx");
+  const qs = new URLSearchParams({
+    store: el.listingStore?.value || "dgyz",
+    siteId: el.listingSite?.value || "MLM",
+  });
+  const response = await fetch(`/api/listing/template?${qs.toString()}`);
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(text || "模板下载失败");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "美客多上架模板.xlsx";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
   listingLog("已生成美客多上架模板");
 }
 
@@ -4267,7 +4262,7 @@ async function syncListingDrafts() {
         rows: state.listingRows.map((row) => ({
           sku: row.sku,
           title: row.title,
-          categoryId: row.categoryId,
+          categoryId: extractMercadoCategoryId(row.categoryId),
           price: row.price,
           currencyId: row.currencyId,
           quantity: row.quantity,
@@ -4328,7 +4323,7 @@ async function publishListings() {
   const store = el.listingStore?.value || "dgyz";
   for (const row of rows) {
     row.draft.title = row.title || row.draft.title;
-    row.draft.category_id = row.categoryId || row.draft.category_id;
+    row.draft.category_id = extractMercadoCategoryId(row.categoryId) || row.draft.category_id;
     row.draft.price = number(row.price) || row.draft.price;
     row.draft.available_quantity = number(row.quantity) || row.draft.available_quantity || 1;
     row.status = "发布中";
@@ -4703,7 +4698,7 @@ if (el.listingTbody) {
     const action = event.target.dataset.action;
     if (action === "editListingSku") row.sku = event.target.value.trim();
     if (action === "editListingTitle") row.title = event.target.value;
-    if (action === "editListingCategory") row.categoryId = event.target.value.trim();
+    if (action === "editListingCategory") row.categoryId = extractMercadoCategoryId(event.target.value);
     if (action === "editListingPrice") row.price = event.target.value;
     if (action === "editListingQty") row.quantity = number(event.target.value) || 1;
     if (action === "editListingLength") row.length = event.target.value.trim();
@@ -4712,7 +4707,7 @@ if (el.listingTbody) {
     if (action === "editListingWeight") row.weight = event.target.value.trim();
     if (row.draft) {
       row.draft.title = row.title || row.draft.title;
-      row.draft.category_id = row.categoryId || row.draft.category_id;
+      row.draft.category_id = extractMercadoCategoryId(row.categoryId) || row.draft.category_id;
       row.draft.price = number(row.price) || row.draft.price;
       row.draft.available_quantity = number(row.quantity) || row.draft.available_quantity || 1;
     }
@@ -4723,7 +4718,7 @@ if (el.listingTbody) {
     const row = state.listingRows.find((item) => item.id === Number(rowEl?.dataset.listingRow));
     if (!row) return;
     if (event.target.dataset.action === "selectListingCategory") {
-      row.categoryId = event.target.value;
+      row.categoryId = extractMercadoCategoryId(event.target.value);
       if (row.draft) row.draft.category_id = row.categoryId;
       try { await loadListingCategoryAttributes(row); }
       catch (error) { listingLog(`读取类目属性失败：${error.message}`); }
