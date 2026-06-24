@@ -3486,6 +3486,143 @@ function Get-ListingCategoryCachePath {
     Join-Path $ListingCategoryCacheDir "$($SiteId.ToUpperInvariant()).json"
 }
 
+function Get-ListingCategorySyncPath {
+    param([string]$SiteId)
+    if (-not (Test-Path -LiteralPath $ListingCategoryCacheDir)) {
+        New-Item -ItemType Directory -Path $ListingCategoryCacheDir -Force | Out-Null
+    }
+    Join-Path $ListingCategoryCacheDir "$($SiteId.ToUpperInvariant()).sync.json"
+}
+
+function Read-ListingCategoryCache {
+    param([string]$SiteId = "MLM")
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    $path = Get-ListingCategoryCachePath -SiteId $site
+    if (-not (Test-Path -LiteralPath $path)) {
+        return [pscustomobject]@{ siteId = $site; updatedAt = $null; categories = @() }
+    }
+    try { return (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    catch { return [pscustomobject]@{ siteId = $site; updatedAt = $null; categories = @() } }
+}
+
+function Get-ListingCategoryCacheStatus {
+    param([string]$SiteId = "MLM")
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    $cache = Read-ListingCategoryCache -SiteId $site
+    $syncPath = Get-ListingCategorySyncPath -SiteId $site
+    $sync = $null
+    if (Test-Path -LiteralPath $syncPath) {
+        try { $sync = Get-Content -LiteralPath $syncPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
+    }
+    [pscustomobject]@{
+        ok = $true
+        siteId = $site
+        count = @($cache.categories).Count
+        updatedAt = $cache.updatedAt
+        sync = $sync
+    }
+}
+
+function Start-MercadoCategoryCacheSync {
+    param([string]$Store = "dgyz", [string]$SiteId = "MLM")
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    $syncPath = Get-ListingCategorySyncPath -SiteId $site
+    if (Test-Path -LiteralPath $syncPath) {
+        try {
+            $existing = Get-Content -LiteralPath $syncPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($existing.status -eq "running") {
+                $updated = [datetime]$existing.updatedAt
+                if (((Get-Date) - $updated).TotalHours -lt 2) {
+                    return [pscustomobject]@{ ok = $true; siteId = $site; started = $false; sync = $existing }
+                }
+            }
+        }
+        catch {}
+    }
+    $auth = Get-Auth $Store
+    $accessToken = [string]$auth.access_token
+    $cachePath = Get-ListingCategoryCachePath -SiteId $site
+    $rootDir = $ListingCategoryCacheDir
+    $job = Start-Job -ArgumentList $site, $accessToken, $cachePath, $syncPath, $rootDir -ScriptBlock {
+        param($SiteId, $AccessToken, $CachePath, $SyncPath, $RootDir)
+        $ErrorActionPreference = "Stop"
+        if (-not (Test-Path -LiteralPath $RootDir)) { New-Item -ItemType Directory -Path $RootDir -Force | Out-Null }
+        function Write-State {
+            param($Status, $Count, $Visited, $Pending, $Message)
+            [ordered]@{
+                status = $Status
+                siteId = $SiteId
+                count = $Count
+                visited = $Visited
+                pending = $Pending
+                message = $Message
+                updatedAt = (Get-Date).ToString("o")
+            } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $SyncPath -Encoding UTF8
+        }
+        function Invoke-CategoryApi {
+            param([string]$Uri)
+            $headers = @{ Authorization = "Bearer $AccessToken"; Accept = "application/json" }
+            for ($try = 1; $try -le 4; $try++) {
+                try { return Invoke-RestMethod -Method GET -Uri $Uri -Headers $headers }
+                catch {
+                    $statusCode = 0
+                    try { $statusCode = [int]$_.Exception.Response.StatusCode } catch {}
+                    if ($try -lt 4 -and ($statusCode -eq 429 -or $statusCode -eq 408 -or $statusCode -ge 500)) {
+                        Start-Sleep -Seconds ([Math]::Min(10, 2 * $try))
+                        continue
+                    }
+                    throw
+                }
+            }
+        }
+        try {
+            Write-State "running" 0 0 0 "读取顶级类目"
+            $topRaw = Invoke-CategoryApi "https://api.mercadolibre.com/sites/$SiteId/categories"
+            $top = if ($topRaw.PSObject.Properties.Name -contains "value") { @($topRaw.value) } else { @($topRaw) }
+            $queue = New-Object System.Collections.Queue
+            foreach ($item in $top) { if ($item.id) { $queue.Enqueue([string]$item.id) } }
+            $seen = @{}
+            $rows = New-Object System.Collections.Generic.List[object]
+            $visited = 0
+            while ($queue.Count -gt 0) {
+                $id = [string]$queue.Dequeue()
+                if (-not $id -or $seen.ContainsKey($id)) { continue }
+                $seen[$id] = $true
+                $visited++
+                if ($visited % 25 -eq 1) { Write-State "running" $rows.Count $visited $queue.Count "同步中：$id" }
+                try { $detail = Invoke-CategoryApi "https://api.mercadolibre.com/categories/$([Uri]::EscapeDataString($id))" }
+                catch { continue }
+                $children = @($detail.children_categories)
+                if ($children.Count -gt 0) {
+                    foreach ($child in $children) { if ($child.id -and -not $seen.ContainsKey([string]$child.id)) { $queue.Enqueue([string]$child.id) } }
+                    continue
+                }
+                $path = @($detail.path_from_root | ForEach-Object { [string]$_.name }) | Where-Object { $_ }
+                $pathText = if ($path.Count) { $path -join " > " } else { [string]$detail.name }
+                $rows.Add([pscustomobject]@{
+                    categoryId = [string]$detail.id
+                    categoryName = [string]$detail.name
+                    path = $pathText
+                    label = "$($detail.id) | $pathText"
+                }) | Out-Null
+            }
+            $record = [ordered]@{ siteId = $SiteId; updatedAt = (Get-Date).ToString("o"); categories = $rows.ToArray() }
+            $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $CachePath -Encoding UTF8
+            Write-State "done" $rows.Count $visited 0 "同步完成"
+        }
+        catch {
+            Write-State "error" 0 0 0 $_.Exception.Message
+        }
+    }
+    [pscustomobject]@{
+        ok = $true
+        siteId = $site
+        started = $true
+        jobId = $job.Id
+        sync = (Get-ListingCategoryCacheStatus -SiteId $site).sync
+    }
+}
+
 function Add-MercadoCategoryNode {
     param($Auth, [string]$CategoryId, [string[]]$ParentNames, [System.Collections.Generic.List[object]]$Rows, [int]$MaxCategories)
     if ($Rows.Count -ge $MaxCategories) { return }
@@ -3514,28 +3651,8 @@ function Add-MercadoCategoryNode {
 function Get-MercadoCategoryTree {
     param([string]$Store = "dgyz", [string]$SiteId = "MLM", [int]$MaxCategories = 5000)
     $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
-    $cachePath = Get-ListingCategoryCachePath -SiteId $site
-    if (Test-Path -LiteralPath $cachePath) {
-        try {
-            $cached = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $age = (Get-Date) - ([datetime]$cached.updatedAt)
-            if ($cached.categories -and @($cached.categories).Count -ge $MaxCategories -and $age.TotalDays -lt 7) {
-                return [pscustomobject]@{ ok = $true; siteId = $site; source = "cache"; updatedAt = $cached.updatedAt; categories = @($cached.categories) }
-            }
-        }
-        catch {}
-    }
-    $auth = Get-Auth $Store
-    $topRaw = Invoke-MlApi -Auth $auth -Uri "https://api.mercadolibre.com/sites/$site/categories"
-    $topCategories = if ($topRaw.PSObject.Properties.Name -contains "value") { @($topRaw.value) } else { @($topRaw) }
-    $rows = New-Object System.Collections.Generic.List[object]
-    foreach ($top in $topCategories) {
-        if ($rows.Count -ge $MaxCategories) { break }
-        Add-MercadoCategoryNode -Auth $auth -CategoryId ([string]$top.id) -ParentNames @() -Rows $rows -MaxCategories $MaxCategories
-    }
-    $record = [ordered]@{ siteId = $site; updatedAt = (Get-Date).ToString("o"); categories = $rows.ToArray() }
-    $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cachePath -Encoding UTF8
-    [pscustomobject]@{ ok = $true; siteId = $site; source = "api"; updatedAt = $record.updatedAt; categories = $rows.ToArray() }
+    $cache = Read-ListingCategoryCache -SiteId $site
+    [pscustomobject]@{ ok = $true; siteId = $site; source = "cache"; updatedAt = $cache.updatedAt; categories = @($cache.categories | Select-Object -First $MaxCategories) }
 }
 
 function Get-ListingTemplateCategories {
@@ -5512,6 +5629,19 @@ try {
                     -Store $(if ($request.QueryString["store"]) { $request.QueryString["store"] } else { "dgyz" }) `
                     -SiteId $(if ($request.QueryString["siteId"]) { $request.QueryString["siteId"] } else { "MLM" }) `
                     -MaxCategories ([int]$(if ($request.QueryString["limit"]) { $request.QueryString["limit"] } else { 5000 })))
+                continue
+            }
+
+            if ($path -eq "/api/listing/category-cache" -and $request.HttpMethod -eq "GET") {
+                Send-Json $response (Get-ListingCategoryCacheStatus -SiteId $(if ($request.QueryString["siteId"]) { $request.QueryString["siteId"] } else { "MLM" }))
+                continue
+            }
+
+            if ($path -eq "/api/listing/category-sync" -and $request.HttpMethod -eq "POST") {
+                $payload = Read-BodyJson $request
+                Send-Json $response (Start-MercadoCategoryCacheSync `
+                    -Store $(if ($payload.store) { [string]$payload.store } else { "dgyz" }) `
+                    -SiteId $(if ($payload.siteId) { [string]$payload.siteId } else { "MLM" }))
                 continue
             }
 

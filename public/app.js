@@ -154,6 +154,7 @@ const el = {
   listingImportBtn: document.getElementById("listingImportBtn"),
   listingFileInput: document.getElementById("listingFileInput"),
   listingTemplateBtn: document.getElementById("listingTemplateBtn"),
+  listingCategorySyncBtn: document.getElementById("listingCategorySyncBtn"),
   listingAddBtn: document.getElementById("listingAddBtn"),
   listingSyncBtn: document.getElementById("listingSyncBtn"),
   listingPublishBtn: document.getElementById("listingPublishBtn"),
@@ -3207,6 +3208,58 @@ async function downloadListingTemplate() {
   listingLog("已生成美客多上架模板");
 }
 
+async function refreshListingCategoryCacheStatus() {
+  if (!el.listingCategorySyncBtn) return;
+  try {
+    const qs = new URLSearchParams({ siteId: el.listingSite?.value || "MLM" });
+    const response = await fetch(`/api/listing/category-cache?${qs.toString()}`);
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "读取类目缓存失败");
+    const count = number(data.count);
+    const running = data.sync?.status === "running";
+    el.listingCategorySyncBtn.textContent = running ? `同步中 ${data.sync.count || count || 0}` : `同步类目基准${count ? `(${count})` : ""}`;
+    el.listingCategorySyncBtn.disabled = running;
+    return data;
+  } catch (error) {
+    listingLog(`读取类目缓存状态失败：${error.message}`);
+    return null;
+  }
+}
+
+async function syncListingCategoryCache() {
+  if (!el.listingCategorySyncBtn) return;
+  const oldText = el.listingCategorySyncBtn.textContent;
+  el.listingCategorySyncBtn.disabled = true;
+  el.listingCategorySyncBtn.textContent = "启动同步...";
+  try {
+    const response = await fetch("/api/listing/category-sync", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        store: el.listingStore?.value || "dgyz",
+        siteId: el.listingSite?.value || "MLM",
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "启动类目同步失败");
+    listingLog("已启动美客多类目基准后台同步，完成后模板会自动使用服务器基准数据");
+    let checks = 0;
+    const timer = setInterval(async () => {
+      checks += 1;
+      const status = await refreshListingCategoryCacheStatus();
+      if (!status?.sync || status.sync.status !== "running" || checks > 240) {
+        clearInterval(timer);
+        await refreshListingCategoryCacheStatus();
+      }
+    }, 3000);
+  } catch (error) {
+    alert(`类目同步失败：${error.message}`);
+    listingLog(`类目同步失败：${error.message}`);
+    el.listingCategorySyncBtn.textContent = oldText;
+    el.listingCategorySyncBtn.disabled = false;
+  }
+}
+
 function normalizeWalmartDetailHeaders(values) {
   const raw = Array.isArray(values) ? values.map(clean) : [];
   let last = raw.length - 1;
@@ -4656,6 +4709,10 @@ if (el.listingTemplateBtn) {
       el.listingTemplateBtn.textContent = oldText;
     }
   });
+}
+if (el.listingCategorySyncBtn) {
+  el.listingCategorySyncBtn.addEventListener("click", syncListingCategoryCache);
+  refreshListingCategoryCacheStatus();
 }
 if (el.listingAddBtn) {
   el.listingAddBtn.addEventListener("click", () => {
