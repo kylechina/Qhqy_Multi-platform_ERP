@@ -4,6 +4,45 @@ const WALMART_DETAIL_COLUMN_COUNT = 16;
 const WALMART_DETAIL_FALLBACK_HEADERS = Array.from({ length: WALMART_DETAIL_COLUMN_COUNT }, (_, index) => String.fromCharCode(65 + index));
 const MERCADO_DETAIL_COLUMN_COUNT = 14;
 const MERCADO_DETAIL_FALLBACK_HEADERS = Array.from({ length: MERCADO_DETAIL_COLUMN_COUNT }, (_, index) => String.fromCharCode(65 + index));
+const LISTING_TEMPLATE_HEADERS = [
+  "SKU",
+  "标题",
+  "类目ID",
+  "价格",
+  "币种",
+  "数量",
+  "成色",
+  "上架类型",
+  "品牌",
+  "型号",
+  "图片URL",
+  "描述",
+  "长cm",
+  "宽cm",
+  "高cm",
+  "重量kg",
+  "属性:COLOR",
+  "属性:MATERIAL",
+];
+
+const LISTING_FIELD_ALIASES = {
+  sku: ["sku", "seller_sku", "seller sku", "平台sku", "领星sku"],
+  title: ["标题", "title", "产品名称", "品名", "英文标题"],
+  categoryId: ["类目id", "category_id", "category id", "美客多类目", "类目"],
+  price: ["价格", "售价", "price", "美金单价", "销售单价"],
+  currencyId: ["币种", "currency_id", "currency", "货币"],
+  quantity: ["数量", "库存", "available_quantity", "qty"],
+  condition: ["成色", "condition", "新旧"],
+  listingTypeId: ["上架类型", "listing_type_id", "listing type"],
+  brand: ["品牌", "brand", "marca"],
+  model: ["型号", "model", "modelo"],
+  images: ["图片url", "图片", "image", "images", "pictures", "picture_url"],
+  description: ["描述", "description", "详情"],
+  length: ["长cm", "长", "length", "package_length"],
+  width: ["宽cm", "宽", "width", "package_width"],
+  height: ["高cm", "高", "height", "package_height"],
+  weight: ["重量kg", "重量", "weight", "package_weight"],
+};
 
 const LEGACY_COLUMN_ALIASES = {
   "客户": ["瀹㈡埛"],
@@ -114,6 +153,7 @@ const el = {
   listingSkuText: document.getElementById("listingSkuText"),
   listingImportBtn: document.getElementById("listingImportBtn"),
   listingFileInput: document.getElementById("listingFileInput"),
+  listingTemplateBtn: document.getElementById("listingTemplateBtn"),
   listingAddBtn: document.getElementById("listingAddBtn"),
   listingSyncBtn: document.getElementById("listingSyncBtn"),
   listingPublishBtn: document.getElementById("listingPublishBtn"),
@@ -2951,12 +2991,50 @@ function parseSkuText(text) {
     .filter(Boolean);
 }
 
+function listingHeaderKey(value) {
+  return normalizeMatchText(String(value || "")).replace(/\s+/g, "");
+}
+
+function findListingColumn(headers, names) {
+  const normalized = headers.map(listingHeaderKey);
+  const targets = names.map(listingHeaderKey);
+  return normalized.findIndex((header) => targets.includes(header));
+}
+
+function getListingCell(row, headers, field) {
+  const index = findListingColumn(headers, LISTING_FIELD_ALIASES[field] || [field]);
+  return index >= 0 ? clean(row[index]) : "";
+}
+
+function collectListingAttributes(row, headers) {
+  const attrs = [];
+  headers.forEach((header, index) => {
+    const text = clean(header);
+    const match = text.match(/^属性[:：]\s*([A-Za-z0-9_ -]+)$/i) || text.match(/^attr[:：]\s*([A-Za-z0-9_ -]+)$/i);
+    if (!match) return;
+    const id = match[1].trim().replace(/\s+/g, "_").toUpperCase();
+    const value = clean(row[index]);
+    if (id && value) attrs.push({ id, value });
+  });
+  return attrs;
+}
+
 function createListingRow(sku = "") {
   return {
     id: Date.now() + Math.floor(Math.random() * 100000),
     sku,
     title: "",
     categoryId: "",
+    currencyId: "USD",
+    condition: "new",
+    listingTypeId: "gold_special",
+    brand: "",
+    model: "",
+    images: "",
+    description: "",
+    attributes: [],
+    categoryCandidates: [],
+    categoryRequired: [],
     price: "",
     quantity: number(el.listingDefaultQty?.value) || 1,
     imageCount: 0,
@@ -2969,6 +3047,52 @@ function createListingRow(sku = "") {
     result: "",
     draft: null,
   };
+}
+
+function createListingRowFromImport(data = {}) {
+  const row = createListingRow(data.sku || "");
+  Object.assign(row, {
+    title: data.title || "",
+    categoryId: data.categoryId || "",
+    currencyId: data.currencyId || "USD",
+    condition: data.condition || "new",
+    listingTypeId: data.listingTypeId || "gold_special",
+    brand: data.brand || "",
+    model: data.model || "",
+    images: data.images || "",
+    description: data.description || "",
+    price: data.price || "",
+    quantity: number(data.quantity) || number(el.listingDefaultQty?.value) || 1,
+    length: data.length || "",
+    width: data.width || "",
+    height: data.height || "",
+    weight: data.weight || "",
+    attributes: data.attributes || [],
+    imageCount: data.images ? String(data.images).split(/[\r\n,;；]+/).filter(Boolean).length : 0,
+    status: data.sku ? "待生成草稿" : "待填写",
+  });
+  return row;
+}
+
+function upsertListingRows(rows) {
+  const seen = new Map(state.listingRows.map((row) => [String(row.sku || "").toUpperCase(), row]));
+  let added = 0;
+  let updated = 0;
+  for (const next of rows) {
+    const key = String(next.sku || "").toUpperCase();
+    if (!key) continue;
+    if (seen.has(key)) {
+      Object.assign(seen.get(key), next, { id: seen.get(key).id });
+      updated += 1;
+    } else {
+      state.listingRows.push(next);
+      seen.set(key, next);
+      added += 1;
+    }
+  }
+  renderListingRows();
+  saveProgress();
+  listingLog(`上架表导入完成：新增 ${added} 行，更新 ${updated} 行`);
 }
 
 function splitListingDimensions(value) {
@@ -3019,11 +3143,73 @@ async function importListingFile(file) {
     const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
-    const skus = rows.flat().map((value) => String(value).trim()).filter(Boolean);
-    addListingSkus(skus);
+    const headerIndex = rows.findIndex((row) => Array.isArray(row) && row.some((cell) => clean(cell)));
+    if (headerIndex < 0) throw new Error("表格里没有可导入的数据");
+    const headers = rows[headerIndex].map(clean);
+    const skuIndex = findListingColumn(headers, LISTING_FIELD_ALIASES.sku);
+    if (skuIndex < 0) {
+      const skus = rows.flat().map((value) => String(value).trim()).filter(Boolean);
+      addListingSkus(skus);
+      return;
+    }
+    const imported = rows.slice(headerIndex + 1)
+      .filter((row) => clean(row[skuIndex]))
+      .map((row) => createListingRowFromImport({
+        sku: getListingCell(row, headers, "sku"),
+        title: getListingCell(row, headers, "title"),
+        categoryId: getListingCell(row, headers, "categoryId"),
+        price: getListingCell(row, headers, "price"),
+        currencyId: getListingCell(row, headers, "currencyId"),
+        quantity: getListingCell(row, headers, "quantity"),
+        condition: getListingCell(row, headers, "condition"),
+        listingTypeId: getListingCell(row, headers, "listingTypeId"),
+        brand: getListingCell(row, headers, "brand"),
+        model: getListingCell(row, headers, "model"),
+        images: getListingCell(row, headers, "images"),
+        description: getListingCell(row, headers, "description"),
+        length: getListingCell(row, headers, "length"),
+        width: getListingCell(row, headers, "width"),
+        height: getListingCell(row, headers, "height"),
+        weight: getListingCell(row, headers, "weight"),
+        attributes: collectListingAttributes(row, headers),
+      }));
+    upsertListingRows(imported);
     return;
   }
   addListingSkus(parseSkuText(await file.text()));
+}
+
+async function downloadListingTemplate() {
+  await ensureXlsxLoaded();
+  const rows = [
+    LISTING_TEMPLATE_HEADERS,
+    [
+      "SP-DEMO-001",
+      "Titulo en español, máximo 60 caracteres",
+      "MLM189886",
+      "49.99",
+      "USD",
+      "10",
+      "new",
+      "gold_special",
+      "Generic",
+      "Modelo demo",
+      "https://example.com/image1.jpg;https://example.com/image2.jpg",
+      "Descripción del producto en español.",
+      "55",
+      "15",
+      "30",
+      "2.4",
+      "Negro",
+      "Plástico",
+    ],
+  ];
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!cols"] = LISTING_TEMPLATE_HEADERS.map((header) => ({ wch: Math.max(12, header.length + 4) }));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "美客多上架模板");
+  XLSX.writeFile(workbook, "美客多上架模板.xlsx");
+  listingLog("已生成美客多上架模板");
 }
 
 function normalizeWalmartDetailHeaders(values) {
@@ -3939,6 +4125,15 @@ function renderListingRows() {
     const result = row.permalink
       ? `<a href="${escapeAttr(row.permalink)}" target="_blank" rel="noreferrer">${escapeHtml(row.itemId || "查看 Listing")}</a>`
       : escapeHtml(formatListingSyncError(row.result || row.error || "-"));
+    const categoryCandidates = Array.isArray(row.categoryCandidates) && row.categoryCandidates.length
+      ? `<select data-action="selectListingCategory">
+          <option value="">选择候选类目</option>
+          ${row.categoryCandidates.map((item) => `<option value="${escapeAttr(item.categoryId)}" ${item.categoryId === row.categoryId ? "selected" : ""}>${escapeHtml(item.categoryId)} · ${escapeHtml(item.categoryName || item.domainName || "")}</option>`).join("")}
+        </select>`
+      : "";
+    const requiredAttrs = Array.isArray(row.categoryRequired) && row.categoryRequired.length
+      ? `<small>必填属性：${escapeHtml(row.categoryRequired.map((item) => `${item.id}/${item.name}`).join("、"))}</small>`
+      : "";
     return `
       <tr data-listing-row="${row.id}">
         <td>
@@ -3946,7 +4141,12 @@ function renderListingRows() {
           <textarea data-action="editListingTitle" rows="2" placeholder="同步后自动填充">${escapeHtml(row.title || "")}</textarea>
         </td>
         <td>${row.imageCount ? `${row.imageCount} 张` : "-"}</td>
-        <td><input data-action="editListingCategory" value="${escapeAttr(row.categoryId || "")}" placeholder="自动预测" /></td>
+        <td>
+          <input data-action="editListingCategory" value="${escapeAttr(row.categoryId || "")}" placeholder="自动预测" />
+          <button type="button" data-action="searchListingCategory">查类目</button>
+          ${categoryCandidates}
+          ${requiredAttrs}
+        </td>
         <td><input data-action="editListingPrice" type="number" step="0.01" min="0" value="${escapeAttr(row.price || "")}" /></td>
         <td><input data-action="editListingQty" type="number" min="1" value="${escapeAttr(row.quantity || 1)}" /></td>
         <td><input data-action="editListingLength" inputmode="decimal" value="${escapeAttr(formatDimensionInputValue(row, "length"))}" placeholder="cm" /></td>
@@ -4011,6 +4211,44 @@ async function loadMercadoListings() {
   }
 }
 
+async function loadListingCategoryAttributes(row) {
+  if (!row?.categoryId) return;
+  const response = await fetch(`/api/listing/category-attributes?categoryId=${encodeURIComponent(row.categoryId)}`);
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error(data.error || "读取类目属性失败");
+  row.categoryRequired = data.required || [];
+}
+
+async function searchListingCategory(row) {
+  if (!row) return;
+  const query = clean(row.title) || clean(row.sku);
+  if (!query) {
+    alert("请先填写标题或 SKU，再查类目。");
+    return;
+  }
+  row.status = "查询类目中";
+  renderListingRows();
+  try {
+    const qs = new URLSearchParams({ siteId: el.listingSite?.value || "MLM", q: query, limit: "8" });
+    const response = await fetch(`/api/listing/categories?${qs.toString()}`);
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "类目查询失败");
+    row.categoryCandidates = data.categories || [];
+    if (!row.categoryId && row.categoryCandidates.length === 1) row.categoryId = row.categoryCandidates[0].categoryId;
+    if (!row.categoryId && row.categoryCandidates.length) row.categoryId = row.categoryCandidates[0].categoryId;
+    if (row.categoryId) await loadListingCategoryAttributes(row);
+    row.status = row.draft ? "草稿已生成" : "待生成草稿";
+    listingLog(`${row.sku || row.title} 类目候选 ${row.categoryCandidates.length} 个`);
+  } catch (error) {
+    row.status = "类目查询失败";
+    row.error = error.message;
+    listingLog(`类目查询失败：${error.message}`);
+  } finally {
+    renderListingRows();
+    saveProgress();
+  }
+}
+
 async function syncListingDrafts() {
   const skus = state.listingRows.map((row) => row.sku).filter(Boolean);
   if (!skus.length) return;
@@ -4026,7 +4264,25 @@ async function syncListingDrafts() {
         siteId: el.listingSite?.value || "MLM",
         defaultQuantity: number(el.listingDefaultQty?.value) || 1,
         defaultPrice: number(el.listingDefaultPrice?.value) || 0,
-        skus,
+        rows: state.listingRows.map((row) => ({
+          sku: row.sku,
+          title: row.title,
+          categoryId: row.categoryId,
+          price: row.price,
+          currencyId: row.currencyId,
+          quantity: row.quantity,
+          condition: row.condition,
+          listingTypeId: row.listingTypeId,
+          brand: row.brand,
+          model: row.model,
+          images: row.images,
+          description: row.description,
+          length: row.length || formatDimensionInputValue(row, "length"),
+          width: row.width || formatDimensionInputValue(row, "width"),
+          height: row.height || formatDimensionInputValue(row, "height"),
+          weight: row.weight,
+          attributes: row.attributes || [],
+        })),
       }),
     });
     const data = await response.json();
@@ -4047,6 +4303,7 @@ async function syncListingDrafts() {
           dimensions: item.dimensions || "",
           ...splitListingDimensions(item.dimensions || ""),
           weight: item.weight || "",
+          currencyId: row.currencyId || "USD",
           status: "草稿已生成",
           result: "等待发布",
           error: "",
@@ -4388,6 +4645,14 @@ if (el.listingFileInput) {
     finally { event.target.value = ""; }
   });
 }
+if (el.listingTemplateBtn) {
+  el.listingTemplateBtn.addEventListener("click", () => {
+    downloadListingTemplate().catch((error) => {
+      alert(`模板生成失败：${error.message}`);
+      listingLog(`模板生成失败：${error.message}`);
+    });
+  });
+}
 if (el.listingAddBtn) {
   el.listingAddBtn.addEventListener("click", () => {
     const pasted = parseSkuText(el.listingSkuText?.value);
@@ -4414,15 +4679,22 @@ if (el.listingClearBtn) {
   });
 }
 if (el.listingTbody) {
-  el.listingTbody.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-action='deleteListingRow']");
+  el.listingTbody.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-action]");
     if (!button) return;
     const rowEl = button.closest("tr[data-listing-row]");
     const id = Number(rowEl?.dataset.listingRow);
-    state.listingRows = state.listingRows.filter((item) => item.id !== id);
-    renderListingRows();
-    saveProgress();
-    listingLog("已删除 1 行上架 SKU");
+    const row = state.listingRows.find((item) => item.id === id);
+    if (button.dataset.action === "deleteListingRow") {
+      state.listingRows = state.listingRows.filter((item) => item.id !== id);
+      renderListingRows();
+      saveProgress();
+      listingLog("已删除 1 行上架 SKU");
+      return;
+    }
+    if (button.dataset.action === "searchListingCategory") {
+      await searchListingCategory(row);
+    }
   });
   el.listingTbody.addEventListener("input", (event) => {
     const rowEl = event.target.closest("tr[data-listing-row]");
@@ -4445,6 +4717,19 @@ if (el.listingTbody) {
       row.draft.available_quantity = number(row.quantity) || row.draft.available_quantity || 1;
     }
     saveProgress();
+  });
+  el.listingTbody.addEventListener("change", async (event) => {
+    const rowEl = event.target.closest("tr[data-listing-row]");
+    const row = state.listingRows.find((item) => item.id === Number(rowEl?.dataset.listingRow));
+    if (!row) return;
+    if (event.target.dataset.action === "selectListingCategory") {
+      row.categoryId = event.target.value;
+      if (row.draft) row.draft.category_id = row.categoryId;
+      try { await loadListingCategoryAttributes(row); }
+      catch (error) { listingLog(`读取类目属性失败：${error.message}`); }
+      renderListingRows();
+      saveProgress();
+    }
   });
 }
 

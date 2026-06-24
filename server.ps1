@@ -3336,6 +3336,140 @@ function Find-MercadoCategory {
     ""
 }
 
+function Invoke-MercadoPublicApi {
+    param([string]$Uri)
+    Invoke-RestMethod -Method "GET" -Uri $Uri -Headers @{ Accept = "application/json" }
+}
+
+function Search-MercadoCategories {
+    param([string]$SiteId = "MLM", [string]$Query = "", [int]$Limit = 8)
+    $site = if ($SiteId) { $SiteId.Trim().ToUpperInvariant() } else { "MLM" }
+    $limitValue = [Math]::Min([Math]::Max($Limit, 1), 20)
+    if ([string]::IsNullOrWhiteSpace($Query)) {
+        return [pscustomobject]@{ ok = $true; siteId = $site; query = $Query; categories = @() }
+    }
+    $q = [Uri]::EscapeDataString($Query)
+    $raw = Invoke-MercadoPublicApi -Uri "https://api.mercadolibre.com/sites/$site/domain_discovery/search?limit=$limitValue&q=$q"
+    $rows = if ($raw.PSObject.Properties.Name -contains "value") { @($raw.value) } else { @($raw) }
+    $categories = @($rows | ForEach-Object {
+        [pscustomobject]@{
+            categoryId = [string]$_.category_id
+            categoryName = [string]$_.category_name
+            domainId = [string]$_.domain_id
+            domainName = [string]$_.domain_name
+        }
+    })
+    [pscustomobject]@{ ok = $true; siteId = $site; query = $Query; categories = $categories }
+}
+
+function Get-MercadoCategoryAttributes {
+    param([string]$CategoryId)
+    $category = ([string]$CategoryId).Trim().ToUpperInvariant()
+    if (-not $category) { throw "缺少类目 ID" }
+    $raw = Invoke-MercadoPublicApi -Uri "https://api.mercadolibre.com/categories/$([Uri]::EscapeDataString($category))/attributes"
+    $attrs = if ($raw.PSObject.Properties.Name -contains "value") { @($raw.value) } else { @($raw) }
+    $required = @($attrs | Where-Object {
+        $tags = $_.tags
+        $tags -and ($tags.required -eq $true -or $tags.catalog_required -eq $true -or $tags.conditional_required -eq $true)
+    } | ForEach-Object {
+        [pscustomobject]@{
+            id = [string]$_.id
+            name = [string]$_.name
+            valueType = [string]$_.value_type
+            required = [bool]$_.tags.required
+            catalogRequired = [bool]$_.tags.catalog_required
+            conditionalRequired = [bool]$_.tags.conditional_required
+            values = @($_.values | Select-Object -First 30 | ForEach-Object { [pscustomobject]@{ id = [string]$_.id; name = [string]$_.name } })
+        }
+    })
+    [pscustomobject]@{
+        ok = $true
+        categoryId = $category
+        required = $required
+        attributes = @($attrs | ForEach-Object {
+            [pscustomobject]@{
+                id = [string]$_.id
+                name = [string]$_.name
+                valueType = [string]$_.value_type
+                required = [bool]$_.tags.required
+                catalogRequired = [bool]$_.tags.catalog_required
+                conditionalRequired = [bool]$_.tags.conditional_required
+            }
+        })
+    }
+}
+
+function New-ListingDraftFromRow {
+    param($Auth, $Row, [string]$SiteId, [int]$DefaultQuantity, [double]$DefaultPrice)
+    $sku = ([string]$Row.sku).Trim()
+    if (-not $sku) { throw "缺少 SKU" }
+    $title = ([string]$Row.title).Trim()
+    if (-not $title) { $title = $sku }
+    $categoryId = ([string]$Row.categoryId).Trim()
+    if (-not $categoryId) { $categoryId = Find-MercadoCategory -Auth $Auth -SiteId $SiteId -Title $title }
+    $price = To-Number $Row.price
+    if (-not $price -and $DefaultPrice -gt 0) { $price = $DefaultPrice }
+    $qty = [int]([Math]::Max(1, $(if ($Row.quantity) { To-Number $Row.quantity } else { $DefaultQuantity })))
+    $brand = ([string]$Row.brand).Trim()
+    if (-not $brand) { $brand = "Generic" }
+    $model = ([string]$Row.model).Trim()
+    $description = ([string]$Row.description).Trim()
+    if (-not $description) { $description = $title }
+    $currency = ([string]$Row.currencyId).Trim().ToUpperInvariant()
+    if (-not $currency) { $currency = "USD" }
+    $listingType = ([string]$Row.listingTypeId).Trim()
+    if (-not $listingType) { $listingType = "gold_special" }
+    $condition = ([string]$Row.condition).Trim()
+    if (-not $condition) { $condition = "new" }
+    $length = To-Number $Row.length
+    $width = To-Number $Row.width
+    $height = To-Number $Row.height
+    $weight = To-Number $Row.weight
+    $imageText = [string]$Row.images
+    $images = @($imageText -split "[\r\n,;；]+" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match "^https?://" } | Select-Object -Unique -First 12)
+    $attributes = New-Object System.Collections.Generic.List[object]
+    $attributes.Add([ordered]@{ id = "SELLER_SKU"; value_name = $sku }) | Out-Null
+    $attributes.Add([ordered]@{ id = "BRAND"; value_name = $brand }) | Out-Null
+    if ($model) { $attributes.Add([ordered]@{ id = "MODEL"; value_name = $model }) | Out-Null }
+    if ($length) { $attributes.Add([ordered]@{ id = "PACKAGE_LENGTH"; value_name = "$length cm" }) | Out-Null }
+    if ($width) { $attributes.Add([ordered]@{ id = "PACKAGE_WIDTH"; value_name = "$width cm" }) | Out-Null }
+    if ($height) { $attributes.Add([ordered]@{ id = "PACKAGE_HEIGHT"; value_name = "$height cm" }) | Out-Null }
+    if ($weight) { $attributes.Add([ordered]@{ id = "PACKAGE_WEIGHT"; value_name = "$weight kg" }) | Out-Null }
+    foreach ($attr in @($Row.attributes)) {
+        $id = ([string]$attr.id).Trim()
+        $value = ([string]$attr.value).Trim()
+        if ($id -and $value -and $id -notin @("SELLER_SKU", "BRAND", "MODEL", "PACKAGE_LENGTH", "PACKAGE_WIDTH", "PACKAGE_HEIGHT", "PACKAGE_WEIGHT")) {
+            $attributes.Add([ordered]@{ id = $id; value_name = $value }) | Out-Null
+        }
+    }
+    $draft = [ordered]@{
+        site_id = $SiteId
+        title = $title
+        category_id = $categoryId
+        price = $price
+        currency_id = $currency
+        available_quantity = $qty
+        buying_mode = "buy_it_now"
+        condition = $condition
+        listing_type_id = $listingType
+        pictures = @($images | ForEach-Object { [ordered]@{ source = $_ } })
+        attributes = $attributes.ToArray()
+        description = [ordered]@{ plain_text = $description }
+        sites_to_sell = @([ordered]@{ site_id = $SiteId })
+    }
+    [pscustomobject]@{
+        sku = $sku
+        title = $title
+        categoryId = $categoryId
+        price = $price
+        quantity = $qty
+        imageCount = $images.Count
+        dimensions = if ($length -or $width -or $height) { "$length x $width x $height cm" } else { "" }
+        weight = if ($weight) { "$weight kg" } else { "" }
+        draft = $draft
+    }
+}
+
 function New-ListingDraftFromLingxing {
     param($Auth, [string]$Sku, [string]$SiteId, [int]$DefaultQuantity, [double]$DefaultPrice)
     $product = Get-LingxingProductBySku -Sku $Sku
@@ -3400,6 +3534,26 @@ function New-ListingDrafts {
     $siteId = if ($Payload.siteId) { [string]$Payload.siteId } else { "MLM" }
     $auth = Get-Auth $store
     $results = New-Object System.Collections.Generic.List[object]
+    $rowPayloads = @($Payload.rows)
+    if ($rowPayloads.Count -gt 0) {
+        foreach ($row in $rowPayloads) {
+            $skuText = ([string]$row.sku).Trim()
+            if (-not $skuText) { continue }
+            try {
+                $hasManualDetail = $row.title -or $row.categoryId -or $row.price -or $row.images -or $row.brand -or $row.model
+                if ($hasManualDetail) {
+                    $results.Add((New-ListingDraftFromRow -Auth $auth -Row $row -SiteId $siteId -DefaultQuantity ([int](To-Number $Payload.defaultQuantity)) -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
+                }
+                else {
+                    $results.Add((New-ListingDraftFromLingxing -Auth $auth -Sku $skuText -SiteId $siteId -DefaultQuantity ([int](To-Number $Payload.defaultQuantity)) -DefaultPrice ([double](To-Number $Payload.defaultPrice)))) | Out-Null
+                }
+            }
+            catch {
+                $results.Add([pscustomobject]@{ sku = $skuText; error = $_.Exception.Message }) | Out-Null
+            }
+        }
+        return [pscustomobject]@{ ok = $true; store = $store; siteId = $siteId; results = $results.ToArray() }
+    }
     foreach ($sku in @($Payload.skus)) {
         $text = ([string]$sku).Trim()
         if (-not $text) { continue }
@@ -5090,6 +5244,19 @@ try {
             if ($path -eq "/api/listing/drafts" -and $request.HttpMethod -eq "POST") {
                 $payload = Read-BodyJson $request
                 Send-Json $response (New-ListingDrafts $payload)
+                continue
+            }
+
+            if ($path -eq "/api/listing/categories" -and $request.HttpMethod -eq "GET") {
+                Send-Json $response (Search-MercadoCategories `
+                    -SiteId $request.QueryString["siteId"] `
+                    -Query $request.QueryString["q"] `
+                    -Limit ([int]$(if ($request.QueryString["limit"]) { $request.QueryString["limit"] } else { 8 })))
+                continue
+            }
+
+            if ($path -eq "/api/listing/category-attributes" -and $request.HttpMethod -eq "GET") {
+                Send-Json $response (Get-MercadoCategoryAttributes -CategoryId $request.QueryString["categoryId"])
                 continue
             }
 
