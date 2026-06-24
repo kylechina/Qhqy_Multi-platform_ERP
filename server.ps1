@@ -4080,6 +4080,15 @@ function Match-SkuBatchFromLookupCache {
         if ($cached -and $cached.fresh -and $cached.result) {
             $results.Add($cached.result) | Out-Null
         }
+        elseif ($cached -and $cached.result) {
+            $result = $cached.result
+            try {
+                $result | Add-Member -NotePropertyName source -NotePropertyValue "lookup_cache_stale" -Force
+                $result | Add-Member -NotePropertyName stale -NotePropertyValue $true -Force
+                $result | Add-Member -NotePropertyName cacheAgeSeconds -NotePropertyValue ([Math]::Round([double]$cached.ageSeconds, 1)) -Force
+            } catch {}
+            $results.Add($result) | Out-Null
+        }
         else {
             $results.Add([pscustomobject]@{
                 store = $store

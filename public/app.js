@@ -271,7 +271,8 @@ function renderPlatformCacheStatus(status) {
     const name = (item.label || item.store || "").replace(/^美客多-/, "");
     const time = formatCacheTime(item.updatedAt);
     const count = Number(item.count) || 0;
-    return `${name} ${time}${count ? ` · ${count}` : ""}`;
+    const freshness = item.fresh ? "" : " · 已过期";
+    return `${name} ${time}${count ? ` · ${count}` : ""}${freshness}`;
   });
   const fresh = stores.some((item) => item.fresh);
   el.platformCacheStatus.textContent = `缓存：${parts.join(" / ")}`;
